@@ -1,6 +1,6 @@
 # Privacy policy
 
-This policy covers The Source: the website at [src.eco](https://src.eco) and the browser extension of the same name, for Chrome and Firefox. It says what leaves your device, who receives it, what protects it, and how you can check that for yourself.
+This policy covers The Source: the website at [src.eco](https://src.eco) and its browser extension, Source, for Chrome and Firefox. It says what leaves your device, who receives it, what protects it, and how you can check that for yourself.
 
 Effective November 28, 2026.
 

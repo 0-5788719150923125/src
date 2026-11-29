@@ -127,7 +127,7 @@ Two browsers behind strict NATs, such as a phone on a cellular network, cannot c
 
 ## the extension
 
-`node main.js --extension` (`npm run extension`) builds The Source as a browser extension, for Chrome (and its kin: Edge, Brave...) and Firefox, into `build/extension/`: a folder per browser, the zip each store takes, and the source archive addons.mozilla.org's reviewers build from (with the public settings and the station's .torrent this build used, under `release/`, so their build matches it byte for byte).
+`node main.js --extension` (`npm run extension`) builds The Source as a browser extension, named Source, for Chrome (and its kin: Edge, Brave...) and Firefox, into `build/extension/`: a folder per browser, the zip each store takes, and the source archive addons.mozilla.org's reviewers build from (with the public settings and the station's .torrent this build used, under `release/`, so their build matches it byte for byte).
 
 - **The terminal:** the toolbar button opens the site's own terminal, with everything in it: chat, the radio, the ghost text. What was on its screen, and the chat it was in, come back when it opens again (until the browser closes). It also opens in the side panel (Chrome) or the sidebar (Firefox), which stays open while you browse, so chat goes on.
 - **The radio plays in the background,** so closing the popup does not stop it; `/radio` again does. From install, the extension also shares the songs it holds with other listeners while the browser runs, as an open tab of the site does.

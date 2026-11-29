@@ -9,7 +9,7 @@ the people who review it. Each entry is used whole, as plain text. -->
 
 # name
 
-The Source
+Source
 
 # description
 
@@ -17,7 +17,7 @@ Your browser as a peer in a swarm: an AI on your device writes ahead of you anyw
 
 # action
 
-The Source
+Source
 
 # summary
 

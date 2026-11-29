@@ -140,7 +140,7 @@ test('the manifests: Chrome on Manifest V3, Firefox on V2 with a persistent back
 
 test("the browser lists it in words from extension.md, within the stores' limits", () => {
     const { en } = locales()
-    assert.equal(en.name.message, 'The Source')
+    assert.equal(en.name.message, 'Source')
     assert.ok(en.name.message.length <= 75)
     assert.ok(
         en.description.message.length <= 132,
