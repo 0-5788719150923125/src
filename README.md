@@ -15,7 +15,7 @@ The Source is a terminal on the web: peer-to-peer chat, a radio that streams fro
 Type `/help` in the terminal.
 
 - `/about` - what this is, with links to the code and to the original site's archive.
-- `/radio` - on, or off. A station seeded as a torrent, with a mirror behind it, on one schedule for everyone: whoever tunes in hears the same song at the same moment. Songs you hear stay in your browser and are shared with other listeners.
+- `/radio` - on, or off. A station seeded as a torrent, with a mirror behind it, on one schedule for everyone: whoever tunes in hears the same song at the same moment. Songs you hear stay in your browser and are shared with other listeners. Rights holders who want a song removed can write to ryan@src.eco.
 - `/chat <name>` - join another chat.
 - `/model <name>` - which language model writes ahead of you: SmolLM2-135M-Instruct (the default, 137 MB) or SmolLM2-360M-Instruct (365 MB, slower, better). As you type the command, the ghost suggests a name, and Tab keeps it.
 
@@ -127,10 +127,10 @@ Two browsers behind strict NATs, such as a phone on a cellular network, cannot c
 
 ## the extension
 
-`node main.js --extension` (`npm run extension`) builds The Source as a browser extension, for Chrome (and its kin: Edge, Brave...) and Firefox, into `build/extension/`: a folder per browser, and the zip each store takes.
+`node main.js --extension` (`npm run extension`) builds The Source as a browser extension, for Chrome (and its kin: Edge, Brave...) and Firefox, into `build/extension/`: a folder per browser, the zip each store takes, and the source archive addons.mozilla.org's reviewers build from (with the public settings and the station's .torrent this build used, under `release/`, so their build matches it byte for byte).
 
 - **The terminal:** the toolbar button opens the site's own terminal, with everything in it: chat, the radio, the ghost text. What was on its screen, and the chat it was in, come back when it opens again (until the browser closes). It also opens in the side panel (Chrome) or the sidebar (Firefox), which stays open while you browse, so chat goes on.
-- **The radio plays in the background,** so closing the popup does not stop it; `/radio` again does. Once the terminal has been opened, the extension also shares the songs it holds with other listeners until the browser closes, as an open tab of the site does.
+- **The radio plays in the background,** so closing the popup does not stop it; `/radio` again does. From install, the extension also shares the songs it holds with other listeners while the browser runs, as an open tab of the site does.
 - **Ghost text everywhere:** in other sites' text fields (inputs, textareas, and the editors chat boxes and mail are made of), the same model guesses how your line goes on, drawn after the caret, faded, with the same wave. Tab keeps a word, held it keeps them all, Escape hides it, and Tab and Escape are left to the page whenever no guess is showing. Never in password, payment, address or other personal-detail fields, never in code editors, and only with the caret at the end of the text. A page can opt a field out with `data-src-ghost="off"`. What is typed goes to the extension's model, in the browser, and to the swarm's memory only as an encrypted question that the answering peers cannot read (private information retrieval; see [PRIVACY.md](PRIVACY.md)). The chat itself is never asked.
 - **One model for the whole browser:** it loads the first time you type in a page or open the terminal, once for every tab and the terminal too (in Chrome, in an offscreen document; in Firefox, in the background page), so the terminal's ghost is ready as the popup opens. It is let go after 30 minutes without a guess. The toolbar button shows its first download.
 

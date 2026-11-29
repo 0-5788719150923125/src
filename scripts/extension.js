@@ -23,7 +23,7 @@ import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { ROOT, build, readText } from './build.js'
+import { RELEASE_DIR, ROOT, build, readText } from './build.js'
 import { filesIn, zip } from './zip.js'
 import { source, use } from '../src/js/text.js'
 
@@ -219,8 +219,8 @@ export function manifest(
             content_security_policy: csp,
             browser_specific_settings: {
                 // The first with Firefox's own consent for data collection
-                // (below), on the desktop and on Android.
-                gecko_android: { strict_min_version: '142.0' },
+                // (below). Desktop only: on Android (142 and later, with a
+                // gecko_android key) it has never been tried.
                 gecko: {
                     id: geckoId,
                     strict_min_version: '140.0',
@@ -228,11 +228,18 @@ export function manifest(
                     // messages go to the other people in the chat, which
                     // Mozilla counts as personal communications, whoever
                     // sends them. What is typed in other sites' fields
-                    // leaves only as encrypted queries that no one can
-                    // read (src/js/private.js); whether Mozilla counts
-                    // that is an open question (next/private-memory.md).
+                    // leaves only inside encrypted queries that no one can
+                    // read (src/js/private.js), one as each word starts:
+                    // declared as website content and website activity
+                    // (2026-11-28, the user's call), since Mozilla's
+                    // definition makes no exception for encryption, and
+                    // explained to the reviewers (extension.md).
                     data_collection_permissions: {
-                        required: ['personalCommunications']
+                        required: [
+                            'personalCommunications',
+                            'websiteContent',
+                            'websiteActivity'
+                        ]
                     }
                 }
             }
@@ -401,10 +408,19 @@ export async function buildExtension({
     await build(site, { deploy: true })
     const vendor = await fetchVendor()
     const siteUrl = (env.SRC_SITE_URL || SITE).replace(/\/+$/, '')
-    const index = extensionConfig(
-        fs.readFileSync(path.join(site, 'index.html'), 'utf8'),
-        { site: siteUrl }
-    )
+    const geckoId = env.FIREFOX_EXTENSION_ID || GECKO_ID
+    const siteIndex = fs.readFileSync(path.join(site, 'index.html'), 'utf8')
+    const index = extensionConfig(siteIndex, { site: siteUrl })
+    const release = path.join(out, 'release')
+    fs.rmSync(release, { recursive: true, force: true })
+    for (const [file, data] of Object.entries(
+        releaseFiles(site, siteIndex, { siteUrl, geckoId })
+    )) {
+        fs.mkdirSync(path.dirname(path.join(release, file)), {
+            recursive: true
+        })
+        fs.writeFileSync(path.join(release, file), data)
+    }
     const messages = locales()
     const packed = pack(path.join(EXTENSION_DIR, 'page.js'))
     const built = []
@@ -456,7 +472,7 @@ export async function buildExtension({
             )
         put(
             'manifest.json',
-            `${JSON.stringify(manifest(browser, { version, site: siteUrl, geckoId: env.FIREFOX_EXTENSION_ID || GECKO_ID }), null, 2)}\n`
+            `${JSON.stringify(manifest(browser, { version, site: siteUrl, geckoId }), null, 2)}\n`
         )
         const archive = path.join(out, `src-${browser}-${version}.zip`)
         fs.writeFileSync(archive, zip(filesIn(dir)))
@@ -469,22 +485,62 @@ export async function buildExtension({
     return { version, built }
 }
 
+// What a build from the source archive needs to come out byte for byte
+// like this one, beyond the repository (Mozilla's reviewers build it and
+// compare): the public settings this build read from .env, as
+// release/build.env, and each station's .torrent and song lengths, made
+// from a folder of audio that is not in the source, as release/radio/.
+// Taken from the site's build itself, so they are what shipped.
+export function releaseFiles(site, index, { siteUrl, geckoId }) {
+    const config = JSON.parse(CONFIG.exec(index)[2])
+    const settings = {
+        SRC_SITE_URL: siteUrl,
+        FIREFOX_EXTENSION_ID: geckoId,
+        SRC_SEED_URL: config.seed,
+        SRC_TRACKERS: config.trackers.join(','),
+        SRC_MIRROR_URL: config.mirror,
+        SRC_PINNED_KEYS: config.pinned.join(',')
+    }
+    const lines = Object.entries(settings)
+        .filter(([, value]) => value)
+        .map(([key, value]) => `${key}=${value}\n`)
+    const files = {
+        'build.env': `# The public settings this release was built with (scripts/extension.js\n# releaseFiles). main.js reads them after .env, which wins.\n${lines.join('')}`
+    }
+    for (const [frequency, station] of Object.entries(config.stations)) {
+        if (!station.torrent) continue
+        files[`radio/${frequency}.torrent`] = fs.readFileSync(
+            path.join(site, station.torrent)
+        )
+        if (station.lengths)
+            files[`radio/${frequency}.json`] =
+                `${JSON.stringify(station.lengths)}\n`
+    }
+    return files
+}
+
 // The source, for Firefox's reviewers: every file git knows of or would
-// (tracked, and untracked but not ignored), so .env and build/ stay out.
+// (tracked, and untracked but not ignored), so .env and build/ stay out,
+// and the last build's release files (releaseFiles) under release/.
 export function sourceArchive(out = DEFAULT_OUT, { git = gitFiles } = {}) {
     const version = versionOf()
-    const files = git().filter((file) =>
-        fs.statSync(path.join(ROOT, file), { throwIfNoEntry: false })?.isFile()
-    )
+    const files = git()
+        .filter((file) =>
+            fs
+                .statSync(path.join(ROOT, file), { throwIfNoEntry: false })
+                ?.isFile()
+        )
+        .map((file) => [file, fs.readFileSync(path.join(ROOT, file))])
+    const release = path.join(out, 'release')
+    const prefix = path.relative(ROOT, RELEASE_DIR)
+    if (fs.existsSync(release))
+        for (const [file, data] of filesIn(release))
+            files.push([`${prefix}/${file}`, data])
     const archive = path.join(out, `src-source-${version}.zip`)
     fs.mkdirSync(out, { recursive: true })
     fs.writeFileSync(
         archive,
-        zip(
-            files
-                .sort()
-                .map((file) => [file, fs.readFileSync(path.join(ROOT, file))])
-        )
+        zip(files.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
     )
     return archive
 }

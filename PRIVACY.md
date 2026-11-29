@@ -2,7 +2,7 @@
 
 This policy covers The Source: the website at [src.eco](https://src.eco) and the browser extension of the same name, for Chrome and Firefox. It says what leaves your device, who receives it, what protects it, and how you can check that for yourself.
 
-Effective November 26, 2026.
+Effective November 28, 2026.
 
 ---
 
@@ -13,6 +13,8 @@ Effective November 26, 2026.
 - What you type in other sites' fields never leaves your device in a form anyone can read, and is never stored.
 - The terminal is a public chat: what you send there, and what you are typing there, reaches the people in that chat.
 - As in any peer-to-peer app, the peers you connect to see your network address.
+- The extension is a peer from the moment it is installed: while the browser runs, it carries the chat, shares the radio's songs with other listeners, and answers other peers' questions from the chat it has seen.
+- The use of information received from Chrome APIs adheres to the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/policies), including the Limited Use requirements.
 
 ---
 
@@ -75,6 +77,8 @@ The extension writes ghost text in other sites' fields: emails, forms, chat boxe
 - Text typed in a page is never stored, never added to any memory (not even your own browser's), and never sent in the clear.
 - No ghost text, and so no query, in password fields, in fields a page marks for personal details (payment, address, phone, email, one-time codes, names...), in search boxes, in code editors, or with text after the caret. A page can opt any field out with `data-src-ghost="off"`.
 - Nothing goes into a field until you press Tab. A peer can suggest bad text, so suggestions with numbers, links or email addresses show only when two peers agree on them.
+
+Because the queries are made from what you type, and their timing shows when you type, the Firefox extension declares "website content" and "website activity" among the data it sends, beside "personal communications" for the chat, and its Chrome Web Store listing discloses the same.
 
 There is no setting yet to keep the ghost text and stop asking the swarm. The design, the alternatives that were weighed, and the measurements are in [next/private-memory.md](next/private-memory.md).
 

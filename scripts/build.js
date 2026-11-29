@@ -24,6 +24,11 @@ export const TEXT_DIR = path.join(SRC_DIR, 'text')
 export const STATIONS = path.join(ROOT, 'stations.js')
 export const DEFAULT_OUT = path.join(ROOT, 'build', 'site')
 const TORRENT_CACHE = path.join(ROOT, 'build', 'torrents')
+// In a source archive made for the stores' reviewers only
+// (scripts/extension.js releaseFiles): the public settings the release was
+// built with (build.env, which main.js reads after .env) and each station's
+// .torrent and song lengths (radio/), so their build matches ours.
+export const RELEASE_DIR = path.join(ROOT, 'release')
 
 const CONFIG_MARKER = '<!--SRC_CONFIG-->'
 const BUILD_MARKER = '<!--SRC_BUILD-->'
@@ -190,21 +195,31 @@ export const newestInput = () =>
 // named in the station's configuration (`torrent`): Pages answers a missing
 // file with the home page, so the browser only asks for what the build
 // bundled. Made from the station's folder (STATION_59_1 in .env; torrent.js,
-// kept in build/torrents/), with each song's length, else fetched from a web
-// seed (with no lengths: that station plays unscheduled). Without it no
-// browser can tune in. A dev build is quiet about a missing one; a deploy
-// warns.
+// kept in build/torrents/), with each song's length, else taken from a
+// release's (RELEASE_DIR), else fetched from a web seed (with no lengths:
+// that station plays unscheduled). Without it no browser can tune in. A
+// dev build is quiet about a missing one; a deploy warns.
 export async function bundleTorrents(
     out,
     stations,
     seed,
-    { deploy = false, env = process.env } = {}
+    { deploy = false, env = process.env, release = RELEASE_DIR } = {}
 ) {
     for (const frequency of Object.keys(stations)) {
         const folder = stationFolder(frequency, env)
+        const kept = path.join(release, 'radio', frequency)
         try {
             let buf
-            if (folder && fs.existsSync(folder)) {
+            if (
+                !(folder && fs.existsSync(folder)) &&
+                fs.existsSync(`${kept}.torrent`)
+            ) {
+                buf = fs.readFileSync(`${kept}.torrent`)
+                if (fs.existsSync(`${kept}.json`))
+                    stations[frequency].lengths = JSON.parse(
+                        fs.readFileSync(`${kept}.json`, 'utf8')
+                    )
+            } else if (folder && fs.existsSync(folder)) {
                 const made = await stationTorrent(
                     folder,
                     frequency,

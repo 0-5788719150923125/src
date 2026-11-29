@@ -9,7 +9,13 @@ import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { DEFAULT_OUT, ROOT, build, trackerList } from './scripts/build.js'
+import {
+    DEFAULT_OUT,
+    RELEASE_DIR,
+    ROOT,
+    build,
+    trackerList
+} from './scripts/build.js'
 import { DEFAULT_PROJECT, deploy, undeploy } from './scripts/deploy.js'
 import { loadEnv } from './scripts/env.js'
 import { buildExtension, sourceArchive } from './scripts/extension.js'
@@ -59,7 +65,8 @@ if (args.help) {
               ghost text's memory questions in a chat (default memorytest;
               open http://localhost:8000/?chat=memorytest to meet them)
   --extension build the browser extension into build/extension/ (a folder
-              to load unpacked, and a zip, per browser)
+              to load unpacked, and a zip, per browser, and the source
+              archive addons.mozilla.org's reviewers build from)
   --publish S build it, then upload it to a store: chrome, firefox or all
               (credentials in .env); shows the plan and asks first
   --privacy B build it, then check its privacy promises in a headless
@@ -156,6 +163,8 @@ if (serving && !process.env.SRC_WATCHED) {
 
 async function run() {
     loadEnv()
+    // Only in a source archive made for the stores' reviewers.
+    loadEnv(path.join(RELEASE_DIR, 'build.env'))
     updateLicense()
     // Read after loadEnv, so .env can name the project.
     const project =
@@ -182,12 +191,22 @@ async function run() {
     }
     if (args.extension || args.publish !== undefined) {
         const built = await buildExtension()
+        // From a git checkout only: the archive lists what git knows of
+        // (a tree unpacked from one, as a store's reviewers build, has none).
+        const source = fs.existsSync(path.join(ROOT, '.git'))
+            ? sourceArchive()
+            : null
+        console.log(
+            source
+                ? `[extension] source, for addons.mozilla.org: ${path.relative(ROOT, source)}`
+                : '[extension] not a git checkout: no source archive'
+        )
         if (args.publish === undefined) process.exit(0)
         const { publish } = await import('./scripts/stores.js')
         process.exit(
             (await publish(args.publish, {
                 ...built,
-                source: sourceArchive(),
+                source,
                 yes: args.yes
             }))
                 ? 0

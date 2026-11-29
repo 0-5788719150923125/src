@@ -3,6 +3,10 @@
 .env.*
 !.env.example
 
+# Local notes for the store submissions: kept out of the repository and
+# so out of the source archive the reviewers get
+STORES.md
+
 # Build output
 build/
 

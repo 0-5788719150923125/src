@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
-import { ROOT } from '../scripts/build.js'
+import { ROOT, bundleTorrents } from '../scripts/build.js'
 import {
     VENDOR,
     extensionConfig,
@@ -14,6 +14,7 @@ import {
     locales,
     manifest,
     pack,
+    releaseFiles,
     terminalPage
 } from '../scripts/extension.js'
 import { amoToken, listing, publish } from '../scripts/stores.js'
@@ -32,6 +33,60 @@ test('a zip holds what went in, and the same files make the same bytes', () => {
         files.map(([name, data]) => [name, data.toString('hex')])
     )
     assert.ok(zip(files).equals(archive))
+})
+
+test('a release carries what the reviewers need to build the same site', async () => {
+    const site = fs.mkdtempSync(path.join(os.tmpdir(), 'release-'))
+    const torrent = crypto.randomBytes(300)
+    fs.mkdirSync(path.join(site, 'radio'))
+    fs.writeFileSync(path.join(site, 'radio', '59.1.torrent'), torrent)
+    const lengths = { '59.1/01 - A.mp3': 283.056, '59.1/02 - B.mp3': 207 }
+    const config = {
+        seed: '',
+        trackers: ['wss://59.src.eco', 'wss://tracker.webtorrent.dev'],
+        mirror: 'https://radio.src.eco',
+        stations: {
+            59.1: { name: 'N', lengths, torrent: 'radio/59.1.torrent' },
+            60: { name: 'off the air' }
+        },
+        pinned: []
+    }
+    const index = `<script id="config" type="application/json">${JSON.stringify(config)}</script>`
+    const files = releaseFiles(site, index, {
+        siteUrl: 'https://src.eco',
+        geckoId: 'src@src.eco'
+    })
+    assert.deepEqual(Object.keys(files).sort(), [
+        'build.env',
+        'radio/59.1.json',
+        'radio/59.1.torrent'
+    ])
+    assert.match(
+        files['build.env'],
+        /^SRC_TRACKERS=wss:\/\/59\.src\.eco,wss:\/\/tracker\.webtorrent\.dev$/m
+    )
+    assert.match(
+        files['build.env'],
+        /^SRC_MIRROR_URL=https:\/\/radio\.src\.eco$/m
+    )
+    assert.doesNotMatch(files['build.env'], /SRC_SEED_URL|SRC_PINNED_KEYS/)
+
+    // A build with no station folder takes them, in the order a folder's
+    // build sets them (lengths, then the torrent), so its config is the same.
+    const release = fs.mkdtempSync(path.join(os.tmpdir(), 'release-'))
+    for (const [file, data] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(release, file)), {
+            recursive: true
+        })
+        fs.writeFileSync(path.join(release, file), data)
+    }
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'release-'))
+    const stations = { 59.1: { name: 'N' }, 60: { name: 'off the air' } }
+    await bundleTorrents(out, stations, '', { env: {}, release })
+    assert.deepEqual(stations, config.stations)
+    assert.ok(
+        fs.readFileSync(path.join(out, 'radio', '59.1.torrent')).equals(torrent)
+    )
 })
 
 test('the manifests: Chrome on Manifest V3, Firefox on V2 with a persistent background', () => {
@@ -58,10 +113,12 @@ test('the manifests: Chrome on Manifest V3, Firefox on V2 with a persistent back
     assert.equal(firefox.browser_action.default_popup, 'popup.html')
     assert.ok(firefox.permissions.includes('https://dev.src.eco/*'))
     assert.equal(firefox.browser_specific_settings.gecko.id, 'x@y')
-    assert.ok(
+    assert.deepEqual(
         firefox.browser_specific_settings.gecko.data_collection_permissions
-            .required.length
+            .required,
+        ['personalCommunications', 'websiteContent', 'websiteActivity']
     )
+    assert.equal(firefox.browser_specific_settings.gecko_android, undefined)
 
     for (const m of [chrome, firefox]) {
         const csp =

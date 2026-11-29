@@ -138,7 +138,7 @@ Open questions:
 - **Upload.** Each word sends its 64 kilobyte question to each answerer it asks, up to four: a quarter of a megabyte per word. Narrower shelves would mean smaller questions, but larger hints.
 - **Short matches.** A second shelf, keyed through the letters you have typed, would catch more of them, at twice the questions.
 - **Bad suggestions without numbers.** The two-answerer rule stops planted numbers and links, not planted words, and two strangers working together could pass it.
-- **Mozilla's rules.** Whether sealed questions about what you type count as "collecting" it, in the sense Firefox's add-on store asks about.
+- **Mozilla's rules.** Whether sealed questions about what you type count as "collecting" it, in the sense Firefox's add-on store asks about. Mozilla's rules make no exception for encryption, so the extension declares them (as website content and website activity, since their timing shows when you type) and explains why to the reviewers; whether Mozilla would have counted them is still unknown.
 
 ---
 
