@@ -74,7 +74,13 @@ export function print(
     const text = el('span', 'text')
     if (block) text.style.display = 'block'
     if (typeof body === 'string') text.textContent = body
-    else if (body.html !== undefined) text.innerHTML = body.html
+    else if (body.html !== undefined)
+        // Only this site's own markup (markdown.js, every value in it
+        // escaped); parsed inert, and moved in.
+        text.replaceChildren(
+            ...new DOMParser().parseFromString(body.html, 'text/html').body
+                .childNodes
+        )
     else
         text.append(
             el(
