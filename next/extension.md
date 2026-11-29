@@ -98,7 +98,7 @@ Also not done:
 - Firefox gives extension pages no cross-origin isolation (bug 1673477), so the model runs on one thread there; in Chrome, on up to four.
 - The background lets the model go after 30 minutes without a guess; the weights stay cached. A text field taking the focus calls it back, so it is up again within a few seconds, often before the first pause in typing.
 - Shipped inside: transformers.js 4.3.2, ONNX Runtime Web 1.31.0-dev (its CPU-only build, since the default one calls `new Function`, which Chrome's extension rules forbid), and WebTorrent 3.0.21.
-- Chrome: Manifest V3, an offscreen document with the reasons WORKERS, AUDIO_PLAYBACK and WEB_RTC. Firefox: Manifest V2, a persistent background page, version 140 or later.
+- Chrome: Manifest V3, an offscreen document with the reasons WORKERS, AUDIO_PLAYBACK and WEB_RTC. Firefox: Manifest V2, a persistent background page, version 142 or later.
 
 ---
 

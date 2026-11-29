@@ -27,9 +27,11 @@ export function use(files) {
 }
 
 // The page's language. English is the only one so far; the build bundles
-// each into text/<language>.js.
+// each into text/<language>.js. Each is named here, so only a bundle the
+// build made can load (and a store's linter can see that it is so).
+const LANGUAGES = { en: () => import('../text/en.js') }
 export async function load(language = 'en') {
-    use((await import(`../text/${language}.js`)).default)
+    use((await LANGUAGES[language]()).default)
 }
 
 export function source(key) {

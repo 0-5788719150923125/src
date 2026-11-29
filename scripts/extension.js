@@ -218,12 +218,14 @@ export function manifest(
             permissions: [...permissions, relay],
             content_security_policy: csp,
             browser_specific_settings: {
-                // The first with Firefox's own consent for data collection
-                // (below). Desktop only: on Android (142 and later, with a
-                // gecko_android key) it has never been tried.
+                // Desktop only: on Android (a gecko_android key) it has
+                // never been tried. 142, the first with Firefox's own
+                // consent for data collection (below) on Android too
+                // (desktop has it from 140): without a gecko_android key,
+                // addons.mozilla.org's linter holds this version to both.
                 gecko: {
                     id: geckoId,
-                    strict_min_version: '140.0',
+                    strict_min_version: '142.0',
                     // What leaves the device, by Mozilla's categories. Chat
                     // messages go to the other people in the chat, which
                     // Mozilla counts as personal communications, whoever
