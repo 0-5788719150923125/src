@@ -21,23 +21,21 @@ The Source
 
 # summary
 
-Makes your browser a peer in a peer-to-peer swarm. A small language model runs on your device and writes ahead of you in any text field, drawing on the memory the swarm's peers hold. The swarm's chat and radio live in its terminal.
+Makes your browser a peer in a peer-to-peer swarm: a small language model on your device writes ahead of you in any text field, drawing on what the swarm's peers remember, and the swarm's chat and radio live in its terminal.
 
 # listing
 
-The Source makes your browser a peer in a peer-to-peer swarm, and brings you what the swarm offers.
+The Source makes your browser a peer in a peer-to-peer swarm. A small language model on your device writes ahead of you as you type, a public chat and a radio live in its terminal, and every installed copy helps carry them.
 
-Writing. PEN@ROOT, a small language model (SmolLM2-135M, or SmolLM2-360M with /model), runs on your own device and guesses how the line you are typing goes on. Its guess shows as faded, rippling text after the cursor, in any text field: comment boxes, chat boxes, emails, forms. Press Tab to keep a word, or hold it to keep them all; Escape hides it. The guesses draw on the swarm's memory, what its peers have seen, asked for with encrypted questions they cannot read.
+Writing ahead. A small language model (SmolLM2-135M, or SmolLM2-360M with /model) runs on your own device and guesses how the line you are typing goes on. The guess shows as faded text after the cursor, in any text field: comment boxes, chat boxes, emails, forms. Press Tab to keep a word, or hold it to keep them all; Escape hides it. Guesses draw on what the swarm's peers remember, asked with encrypted questions they cannot read.
 
-The terminal. Click the toolbar button. The swarm's public chat is there: type to talk in the default chat, trade, or join another with /chat <name>. What is said there becomes the swarm's memory. /radio plays the swarm's broadcast, which every peer hears in sync and helps carry. /help lists every command.
+The terminal. Click the toolbar button to open it, or open it in the browser's side panel. Type to talk in the public chat (trade, by default), or join another with /chat <name>; what is said there becomes the swarm's memory. /radio turns on the radio: one station on a shared clock, so every listener hears the same song at the same moment. /help lists every command.
 
-Being a peer. From the moment it is installed, and while the browser runs, the extension stays in the swarm: it carries the chat, shares the radio's songs with other listeners, and answers other peers' questions from the chat it has seen. That is what makes it a swarm.
-
-The radio. One station, an album by the band Toehider, played on a shared clock, so every listener hears the same song at the same moment. The songs travel peer to peer: each copy of the extension holds some and shares them with other listeners while the browser runs, and a mirror fills in when no peer has a song. Rights holders who want a song removed can write to ryan@src.eco, and it will be removed.
+Being a peer. From install, and while the browser runs, the extension stays in the swarm: it carries the chat, shares the radio's songs with other listeners (a mirror fills in when no peer has a song), and answers other peers' questions from the chat it has seen. Rights holders who want a song removed can write to ryan@src.eco, and it will be removed.
 
 Privacy. The model runs inside the extension, on your CPU. What you type in other sites' fields goes to it, and to the swarm only as an encrypted question (private information retrieval): the peers that answer cannot read it, and learn only that a question came, and when. Nothing typed there is stored. Ghost text never appears in password, payment, address or other personal-detail fields. Chat messages you send go to the other people in that chat, peer to peer, signed with a key your browser makes for itself. As in any peer-to-peer app, the peers you connect to see your network address. The model's weights (137 MB, or 365 MB for SmolLM2-360M) download once from Hugging Face.
 
-The code is open: https://github.com/0-5788719150923125
+The code is open: https://github.com/0-5788719150923125/src
 
 # reviewers
 
@@ -57,6 +55,6 @@ What it does: from install, as the listing says, the background page makes the b
 
 Data collection: the manifest declares personalCommunications (chat messages go to the other people in a chat), and also websiteContent and websiteActivity, all required. Text typed in page fields leaves the browser only inside the private information retrieval queries above, which the answering peer cannot decrypt, and one query goes out as each word starts, so their timing shows when the user is typing. We declare both because Mozilla's definition of data transmission makes no exception for encrypted data, and we would rather say too much than too little. Nothing typed is ever stored, or sent where anyone can read it.
 
-The radio plays one album, by the band Toehider, shared between listeners. Rights holders can ask for removal at ryan@src.eco.
+The radio plays one station of music, shared between listeners. Rights holders can ask for removal at ryan@src.eco.
 
 Development traces: page.js can record the ghost's steps in the focused field, for bug reports (the tracing section, note), but only in a development install. The background sets storage.local "tracing" from management.getSelf(): true only when installType is "development" (loaded as a temporary add-on), so a copy installed from addons.mozilla.org never records. A record holds lengths, the caret, timing, and the text around the caret with every letter and digit masked; it stays in the extension's localStorage and is sent nowhere.
