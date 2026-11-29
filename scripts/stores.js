@@ -43,7 +43,11 @@ export const CHROME = {
 }
 export const AMO = 'https://addons.mozilla.org'
 // addons.mozilla.org's categories for a new listing (at most 3).
-export const CATEGORIES = ['social-communication', 'photos-music-videos']
+export const CATEGORIES = [
+    'social-communication',
+    'language-support',
+    'photos-music-videos'
+]
 const POLL_EVERY = 3000
 const POLL_FOR = 10 * 60 * 1000
 

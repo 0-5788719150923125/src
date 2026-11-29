@@ -39,7 +39,7 @@ The code is open: https://github.com/0-5788719150923125/src
 
 # reviewers
 
-Build: node main.js --extension (Node 22+, no npm install). It writes build/extension/src-firefox-<version>.zip, identical to this upload. release/ holds the public build settings and the radio's .torrent, made from audio files that are not in the source. Our code is extension/ and src/, unminified; scripts/extension.js concatenates extension/page.js into one content script.
+Build: node main.js --extension (Node 22+, no npm install). It writes build/extension/src-firefox-<version>.zip, identical to this upload. Any OS with Node.js 22+ (built on Linux; install Node from nodejs.org). The build needs network access: it downloads the three pinned libraries from jsDelivr and checks their SHA-256 hashes. release/ holds the public build settings and the radio's .torrent, made from audio files that are not in the source. Our code is extension/ and src/, unminified; scripts/extension.js concatenates extension/page.js into one content script.
 
 Third-party files in vendor/ are unmodified npm files, SHA-256 pinned in scripts/extension.js (tarballs at registry.npmjs.org/<name>/-/<name>-<version>.tgz):
 - @huggingface/transformers 4.3.2: dist/transformers.min.js
