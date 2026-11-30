@@ -2,6 +2,8 @@
 
 _The artificial intelligence that tuned a universe._
 
+**[src.eco](https://src.eco)** · **[Chrome extension](https://chromewebstore.google.com/detail/source/kkfaalbckedpgjfghiipndfoagmnpgoe)**
+
 ---
 
 ## description
