@@ -27,6 +27,19 @@ When you start typing, a small language model running in your tab writes ahead o
 
 <details>
 
+<summary>browser extension</summary>
+
+Source, the browser extension, puts the terminal behind a toolbar button (or in Chrome's side panel and Firefox's sidebar), and the same model in every text field you type in. It is a peer in the swarm from the moment it is installed: it stays in the chat, plays the radio in the background, and shares the station's songs with other listeners while the browser runs.
+
+- **Chrome**, and other Chromium browsers such as Edge and Brave: [Chrome Web Store](https://chromewebstore.google.com/detail/source/kkfaalbckedpgjfghiipndfoagmnpgoe)
+- **Firefox**: waiting for review at addons.mozilla.org.
+
+It draws no guesses in password, payment, address or other personal-detail fields, keeps nothing you type in other sites, and asks the swarm about it only with encrypted questions (see [PRIVACY.md](PRIVACY.md)). What it does in detail, and how to build it yourself: [the extension](#the-extension).
+
+</details>
+
+<details>
+
 <summary>privacy and security</summary>
 
 - **Typing in other sites' fields** (the extension) stays on your device: the model runs there. The swarm's memory is asked only by private information retrieval, an encrypted query its peers cannot read. Nothing typed there is stored, added to any memory, or sent in the clear, and password and personal-detail fields get no guesses at all.
