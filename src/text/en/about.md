@@ -13,6 +13,6 @@ According to [archives](https://gitlab.com/the-resistance/src.eco), the Source h
 
 As a [%type%]{.missing}, you must understand:
 
-*Anything is possible, so long as something remains unknown.*
+*Anything is possible, when something is unknown.*
 
 [github.com/0-5788719150923125](https://github.com/0-5788719150923125)

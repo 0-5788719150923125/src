@@ -1,6 +1,6 @@
 {
   "name": "src",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "private": true,
   "description": "The Source: a terminal on the web, with peer-to-peer chat, a radio, and a language model in the tab.",
   "license": "MIT",
