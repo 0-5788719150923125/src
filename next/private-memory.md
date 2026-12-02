@@ -142,6 +142,37 @@ Open questions:
 
 ---
 
+## Sealing the Terminal Too
+
+The site's own terminal still asks the open way. Chat was thought public, and the open search is quick and exact. But what it sends is your unsent line: words you type and then delete, and the rhythm of your keys. People will expect their chats to be private everywhere (the user, 2026-12-01). So: what would the terminal lose by asking sealed, like the extension?
+
+The test (2026-12-01) used the real writer, SmolLM2-135M in headless Chromium, and three memories of 1.8 million characters (children's stories, Don Quijote, and this project's own code and notes, 0.6 million). Each line was cut at a random point after the four lines before it. Then the guess was compared with what really followed: was its first word right? The person at the keyboard steers, so a ghost need not be right all the way, only often enough not to be wrong. 150 lines of each kind, the same lines for every memory:
+
+| First word right | No memory | Open search | Sealed, today | Sealed, pooled |
+|---|---|---|---|---|
+| Text the memory holds | 19-25% | 81-83% | 61% | 73% |
+| Text it never saw | 25-27% | 26-27% | 27% | 25% |
+
+**On text nobody has written before, the memory makes no difference either way.** About a quarter of first words are right with or without it, open or sealed. This was the surprise. Measured on its own, the open search pushes hard toward a wrong word on 10-14% of positions in new text, and the sealed one on 2%. Yet neither changed the ghost's first word measurably. The places where the memory is confidently wrong seem to be places where the model was going to be wrong anyway.
+
+**On text the memory holds, sealed costs something, and most of it can be won back.** The cards that went missing were not missing because shelves collide: a popular stretch of twelve characters ("named Tim. ") has dozens of ways to go on, and they all fight for one shelf's six places. But a sealed answer already brings back a whole column of the table, one shelf from each group (four on the library servers), and the asker read only one of them. Let the shelves of a column share their places, and read them all, and a popular stretch gets 24 cards instead of 6, at no cost in questions, answers or work. On the memory alone, that raised right answers on held text by 5 to 11 points, and in the ghost, from 61% to 73%. Browsers answer from one group, so for them it changes nothing; the library servers gain.
+
+Things that did not help:
+
+- **Asking again mid-guess** (a sealed question at each word the ghost writes): 61% to 63% on the first word, within the noise, at a 64 KB question per word.
+- **Longer fingerprints** (a 128-character tag): nothing; exact matches that long do not happen in new text.
+- **Shorter keys** (8 characters): more shelves overflow, worse everywhere. **Longer keys** (16): better on held text, worse on new text.
+- **Shorter cards** (20 bytes, eight to a shelf): better on stories, worse on code, whose words are long.
+- **Letting the model veto the memory** (the memory may only raise what the model already considers): much worse on held text (73% to 46%), since raising words the model would not pick is most of what the memory does there. A veto for weak matches alone made no difference beyond the noise.
+
+What is still open before the terminal can switch:
+
+- **Rooms.** The open search counts the chat you are in fully and other chats at 0.3. A sealed answerer does not know which chat a question came from, and should not. Either every chat counts alike, or the chat's name goes into the shelf's key, and a chat's memory stops reaching other chats.
+- **Latency over real networks.** The test handed answers over instantly. A sealed question is fetched as the word starts, and in the extension the answer is usually back by the next pause; the terminal would do the same.
+- **The remaining gap** on held text (73% against 83%): a match the shelves file under 24 characters may be 40 long, and counts for less than the open search would give it.
+
+---
+
 ## The Numbers
 
 Measured on the user's 8-core desktop, one thread:
