@@ -6,7 +6,9 @@
 // Chrome Web Store, API v2 (v1.1 was retired in October 2026). The API
 // cannot create an item: the first upload, the store listing and the
 // privacy answers are made once in the developer dashboard; after that,
-// this uploads the zip, waits for it to be processed, and submits it for
+// this uploads the zip (first offering to cancel a review still pending,
+// since the store takes no upload then), waits for it to be processed, and
+// submits it for
 // review (or stages it, CHROME_PUBLISH=staged, to publish by hand once
 // approved). OAuth:
 //   CHROME_EXTENSION_ID     the item's id, from the dashboard
@@ -258,12 +260,40 @@ export async function publishChrome(
         base = CHROME,
         log = console.log,
         pollEvery = POLL_EVERY,
-        signing = {}
+        signing = {},
+        ask = confirm
     } = {}
 ) {
     const token = await chromeToken(env, { fetch, base, log, ...signing })
     const item = `publishers/${encodeURIComponent(env.CHROME_PUBLISHER_ID)}/items/${encodeURIComponent(env.CHROME_EXTENSION_ID)}`
     const auth = { Authorization: `Bearer ${token}` }
+    // The store takes no upload while a version waits for review: offer to
+    // cancel that review (asked even with --yes: the version loses its
+    // place in the queue), else send nothing.
+    const before = await answer(
+        await fetch(`${base.api}/v2/${item}:fetchStatus`, { headers: auth }),
+        'Chrome Web Store status'
+    )
+    const waiting = before.submittedItemRevisionStatus
+    if (waiting?.state === 'PENDING_REVIEW') {
+        const was = waiting.distributionChannels?.[0]?.crxVersion || '?'
+        if (
+            !(await ask(
+                `[chrome] version ${was} is waiting for review: cancel it and submit this one instead, at the back of the queue?`
+            ))
+        ) {
+            log(`[chrome] nothing sent; ${was} is still waiting for review`)
+            return null
+        }
+        await answer(
+            await fetch(`${base.api}/v2/${item}:cancelSubmission`, {
+                method: 'POST',
+                headers: auth
+            }),
+            'Chrome Web Store cancel'
+        )
+        log(`[chrome] canceled the review of ${was}`)
+    }
     log(`[chrome] uploading ${path.basename(archive)}`)
     const uploaded = await answer(
         await fetch(`${base.api}/upload/v2/${item}:upload`, {
@@ -540,13 +570,17 @@ export async function publish(
     let ok = true
     for (const { store, archive } of plan) {
         try {
-            if (store === 'chrome')
-                await publishChrome(archive, env, {
+            if (
+                store === 'chrome' &&
+                !(await publishChrome(archive, env, {
                     fetch,
                     base: chromeBase,
                     log,
-                    pollEvery
-                })
+                    pollEvery,
+                    ask
+                }))
+            )
+                ok = false
             if (store === 'firefox')
                 await publishFirefox(archive, env, {
                     id,

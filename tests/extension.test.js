@@ -365,7 +365,7 @@ test('Chrome: a token, the upload, waiting for it, then the submission', async (
             crxVersion: '1.0.0'
         },
         'GET /v2/publishers/me/items/abc:fetchStatus': () => ({
-            lastAsyncUploadState: ++polls < 2 ? 'IN_PROGRESS' : 'SUCCEEDED'
+            lastAsyncUploadState: ++polls < 3 ? 'IN_PROGRESS' : 'SUCCEEDED'
         }),
         'POST /v2/publishers/me/items/abc:publish': (init) => {
             assert.equal(JSON.parse(init.body).publishType, 'DEFAULT_PUBLISH')
@@ -386,19 +386,21 @@ test('Chrome: a token, the upload, waiting for it, then the submission', async (
         calls.map((c) => `${c.method} ${c.pathname}`),
         [
             'POST /token',
+            'GET /v2/publishers/me/items/abc:fetchStatus',
             'POST /upload/v2/publishers/me/items/abc:upload',
             'GET /v2/publishers/me/items/abc:fetchStatus',
             'GET /v2/publishers/me/items/abc:fetchStatus',
             'POST /v2/publishers/me/items/abc:publish'
         ]
     )
-    assert.equal(calls[1].headers.Authorization, 'Bearer tok')
-    assert.ok(Buffer.isBuffer(calls[1].body))
+    assert.equal(calls[2].headers.Authorization, 'Bearer tok')
+    assert.ok(Buffer.isBuffer(calls[2].body))
 })
 
 test('Chrome: a failed upload is not submitted', async () => {
     const { fetch, calls } = fakeFetch({
         'POST /token': { access_token: 'tok' },
+        'GET /v2/publishers/me/items/abc:fetchStatus': {},
         'POST /upload/v2/publishers/me/items/abc:upload': {
             uploadState: 'FAILED',
             itemError: [{ error_detail: 'bad zip' }]
@@ -638,4 +640,51 @@ test('Chrome: a lapsed or missing sign-in signs in again, and the new one is kep
     assert.equal(await chromeToken(env, options), 'new')
     assert.equal(signIns, 2)
     assert.deepEqual(grants.filter((g) => g === 'authorization_code').length, 2)
+})
+
+test('Chrome: a version waiting for review is canceled only if you say so', async () => {
+    for (const yes of [false, true]) {
+        const { fetch, calls } = fakeFetch({
+            'POST /token': { access_token: 'tok' },
+            'GET /v2/publishers/me/items/abc:fetchStatus': (init, made) =>
+                made.length > 2
+                    ? { lastAsyncUploadState: 'SUCCEEDED' }
+                    : {
+                          submittedItemRevisionStatus: {
+                              state: 'PENDING_REVIEW',
+                              distributionChannels: [{ crxVersion: '1.2.3' }]
+                          }
+                      },
+            'POST /v2/publishers/me/items/abc:cancelSubmission': {},
+            'POST /upload/v2/publishers/me/items/abc:upload': {
+                uploadState: 'SUCCEEDED'
+            },
+            'POST /v2/publishers/me/items/abc:publish': {
+                state: 'PENDING_REVIEW'
+            }
+        })
+        const asked = []
+        const result = await publish('chrome', {
+            ...fixture(),
+            yes: true,
+            env: CHROME_ENV,
+            fetch,
+            ...quiet,
+            ask: async (question) => (asked.push(question), yes)
+        })
+        assert.equal(result, yes)
+        assert.match(asked.join(), /1\.2\.3 is waiting for review/)
+        assert.deepEqual(
+            calls.map((c) => c.pathname.split(':').pop()),
+            yes
+                ? [
+                      '/token',
+                      'fetchStatus',
+                      'cancelSubmission',
+                      'upload',
+                      'publish'
+                  ]
+                : ['/token', 'fetchStatus']
+        )
+    }
 })
