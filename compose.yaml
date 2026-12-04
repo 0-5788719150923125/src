@@ -177,6 +177,10 @@ services:
       TRACKERS: ws://${BIND_ADDRESS:-127.0.0.1}:${TRACKER_PORT:-8002},${PUBLIC_TRACKERS:-wss://tracker.openwebtorrent.com,wss://open.ftorrent.com,wss://tracker.novage.com.ua,wss://tracker.webtorrent.dev}
       WEBRTC_PORTS: ${PEER_WEBRTC_PORTS:-52000-52999}
       DATA_DIR: /data
+      # A small heap, collected sooner: Node grows its heap lazily, to twice
+      # what a 30M-character library needs (256 MB with this, 576 without),
+      # and a server may have 1 GB for everything.
+      NODE_OPTIONS: ${LIBRARY_NODE_OPTIONS:---max-old-space-size=256 --max-semi-space-size=4}
     volumes:
       - library:/data
     healthcheck:

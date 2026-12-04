@@ -95,16 +95,22 @@ const tagsAt = (match, at, { key, tags, tagSeed } = LAYOUT) => [
 
 // A continuation as at most SPAN bytes of UTF-8, cut after its last whole
 // word (a ghost that ends mid-word gets finished wrong), or between
-// characters when one word fills it.
+// characters when one word fills it. Kept as text, encoded into one
+// reused buffer: a table's build clips every word of its text, and a small
+// array for each left a big library's server hundreds of megabytes it never
+// got back.
 const encoder = new TextEncoder()
+let scratch = new Uint8Array(0)
 function clip(text, span = SPAN) {
-    const bytes = encoder.encode(text)
-    if (bytes.length <= span) return bytes
-    const space = bytes.subarray(0, span + 1).lastIndexOf(0x20)
-    if (space > 0) return bytes.slice(0, space)
+    if (scratch.length < 4 * (span + 1))
+        scratch = new Uint8Array(4 * (span + 1))
+    const { written } = encoder.encodeInto(text.slice(0, span + 1), scratch)
+    if (written <= span) return text.slice(0, span + 1)
+    const space = scratch.subarray(0, span + 1).lastIndexOf(0x20)
     let end = span
-    while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--
-    return bytes.slice(0, end)
+    if (space > 0) end = space
+    else while (end > 0 && (scratch[end] & 0xc0) === 0x80) end--
+    return decoder.decode(scratch.subarray(0, end))
 }
 
 // ------------------------------------------------------------ the peer
@@ -114,26 +120,51 @@ function clip(text, span = SPAN) {
 // counts for weigh(position) instead of 1 (the library weighs by how well a
 // line was written); the count kept is rounded, at least 1. `layout`: how
 // records are laid out (readable: another layout keeps the key).
+//
+// Every entry is held until its record's best are chosen, which for a long
+// text is far more than the table (about 34 MB a million characters, and a
+// library server has 1 GB), so it goes in passes, each holding the entries
+// of every PASSES-th record only (PASS_CHARS of text's worth): the same
+// table, a peak that no longer grows with the text.
+export const PASS_CHARS = 1e6
 export function build(text, count, { weigh = null, layout = LAYOUT } = {}) {
     const match = folded(text)
-    const shelves = new Map() // record -> Map(entry id -> entry)
-    for (let at = KEY; at < text.length; at++) {
-        if (!isStart(match, at)) continue
-        const found = entryAt(text, match, at, count, layout)
-        const entry = shelve(shelves, found)
-        entry.score += weigh ? weigh(at) : 1
-        entry.last = at
+    let starts = 0
+    for (let i = KEY; i < text.length; i++) if (isStart(match, i)) starts++
+    const at = new Int32Array(starts)
+    const record = new Int32Array(starts)
+    for (let i = KEY, n = 0; i < text.length; i++) {
+        if (!isStart(match, i)) continue
+        at[n] = i
+        record[n++] = hash(match.slice(i - KEY, i), KEY_SEED) % count
     }
+    const passes = Math.max(1, Math.ceil(text.length / PASS_CHARS))
     const all = new Uint8Array(count * RECORD)
     const records = Array.from({ length: count }, (_, i) =>
         all.subarray(i * RECORD, (i + 1) * RECORD)
     )
-    for (const [record, shelf] of shelves)
-        write(
-            records[record],
-            place(best([...shelf.values()], layout.slots), [], layout.slots),
-            layout
-        )
+    for (let pass = 0; pass < passes; pass++) {
+        const shelves = new Map() // record -> Map(entry id -> entry)
+        for (let i = 0; i < at.length; i++) {
+            if (record[i] % passes !== pass) continue
+            const entry = shelve(
+                shelves,
+                entryAt(text, match, at[i], count, layout)
+            )
+            entry.score += weigh ? weigh(at[i]) : 1
+            entry.last = at[i]
+        }
+        for (const [index, shelf] of shelves)
+            write(
+                records[index],
+                place(
+                    best([...shelf.values()], layout.slots),
+                    [],
+                    layout.slots
+                ),
+                layout
+            )
+    }
     return records
 }
 
@@ -144,13 +175,19 @@ const isStart = (match, at) => isSpace(match[at - 1]) && !isSpace(match[at])
 // the line, and an id that is the same wherever the same entry is made.
 function entryAt(text, match, at, count, layout = LAYOUT) {
     const end = text.indexOf('\n', at)
-    const span = clip(text.slice(at, end < 0 ? text.length : end), layout.span)
+    const span = clip(
+        text.slice(
+            at,
+            Math.min(end < 0 ? text.length : end, at + layout.span + 1)
+        ),
+        layout.span
+    )
     const tags = tagsAt(match, at, layout)
     return {
         record: hash(match.slice(at - KEY, at), KEY_SEED) % count,
         tags,
         span,
-        id: `${tags.join(',')} ${span.join(',')}`
+        id: `${tags.join(',')} ${span}`
     }
 }
 
@@ -279,7 +316,7 @@ export function createShelves(count) {
 // The `slots` entries a record keeps, best first.
 function best(entries, slots = SLOTS) {
     const repeated = new Map() // key tag and continuation -> score over all its entries
-    const of = ({ tags, span }) => `${tags[0]} ${span.join(',')}`
+    const of = ({ tags, span }) => `${tags[0]} ${span}`
     for (const entry of entries)
         repeated.set(of(entry), (repeated.get(of(entry)) || 0) + entry.score)
     return [...entries]
@@ -315,8 +352,8 @@ function write(out, slots, layout = LAYOUT) {
         const at = i * slot
         entry.tags.forEach((t, k) => view.setUint16(at + 2 * k, t, true))
         out[at + counted] = Math.min(255, Math.max(1, Math.round(entry.score)))
-        out[at + counted + 1] = entry.span.length
-        out.set(entry.span, at + counted + 2)
+        const room = out.subarray(at + counted + 2, at + slot)
+        out[at + counted + 1] = encoder.encodeInto(entry.span, room).written
     })
     return out
 }

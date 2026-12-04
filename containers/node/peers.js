@@ -85,8 +85,21 @@ const KEY = secretOf()
 const log = (...args) => console.log(new Date().toISOString(), ...args)
 
 // Only what the chat accepts (room.js isPlain): accents folded, curly quotes
-// and dashes made plain, anything else dropped.
-const plain = (text) =>
+// and dashes made plain, anything else dropped. A megabyte at a time, cut at
+// line ends (nothing here reaches across a line): each step over the whole
+// of a library left a copy of it for the collector, past a 1 GB server's
+// means.
+const plain = (text) => {
+    const parts = []
+    for (let at = 0; at < text.length;) {
+        const cut = text.indexOf('\n', Math.min(text.length, at + 1e6))
+        const end = cut < 0 ? text.length : cut + 1
+        parts.push(plainPart(text.slice(at, end)))
+        at = end
+    }
+    return parts.join('')
+}
+const plainPart = (text) =>
     text
         .normalize('NFD')
         .replace(/[̀-ͯ]/g, '')
@@ -94,7 +107,9 @@ const plain = (text) =>
         .replace(/[“”«»]/g, '"')
         .replace(/[–—]/g, '-')
         .replace(/[^\x20-\x7e\n]|[<>^]/g, '')
-        .replace(/[ \t]+/g, ' ')
+        // Only what changes: a regex that matched every space kept 12 bytes a
+        // character of its matches, 190 MB in a 16M-character library.
+        .replace(/\t[ \t]*| [ \t]+/g, ' ')
 
 // Project Gutenberg: the book between its markers, hard-wrapped lines joined
 // back into paragraphs.
