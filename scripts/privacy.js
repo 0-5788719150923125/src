@@ -264,7 +264,7 @@ const DUMP = `(async (g = globalThis) => {
 // asked, answered... }, or null.
 const STATUS = `(() => {
     const text = document.querySelector('#state span')?.textContent
-    return text ? (JSON.parse(text).private ?? null) : null
+    return text ? (JSON.parse(text).memory ?? null) : null
 })()`
 
 // The markers found in [place, text] pairs, as "place: marker".

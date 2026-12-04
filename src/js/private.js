@@ -9,9 +9,10 @@
 // extension (src_pir) carries binary messages, a type byte first:
 //
 //   asker -> peer   HELLO    { nonce }                  on the handshake
-//   peer -> asker   OFFER    { v, groups, shape, key, sig }
-//                            its table's version and size, and, if it has a
-//                            key, its public key and a signature of the nonce
+//   peer -> asker   OFFER    { v, groups, shape, layout, key, sig }
+//                            its table's version, size and layout, and, if it
+//                            has a key, its public key and a signature of the
+//                            nonce
 //   asker -> peer   HINT     { v }                      the hint for v...
 //   peer -> asker   PART     v, index, total, bytes     ...in parts
 //   peer -> asker   CHANGES  from, to, index, total, changes
@@ -41,7 +42,15 @@
 // Imports only modules that import nothing, so the stack's peers share it.
 
 import { keysFor, randomHex, sign, verify } from './crypto.js'
-import { build, createShelves, match, question, recordOf } from './contexts.js'
+import {
+    LAYOUT,
+    build,
+    createShelves,
+    match,
+    question,
+    readable,
+    recordOf
+} from './contexts.js'
 import { merge } from './memory.js'
 import { extension, send as sendOn, speaks as speaksOn } from './wire.js'
 import {
@@ -90,14 +99,21 @@ const MAX_HINT = 64 << 20 // bytes an asker takes for one hint, at most
 const PEERS = 4 // peers an asker holds hints from, at most
 const UNPINNED = 0.5 // what an unpinned peer's answer counts for, when there are pinned keys
 const RISKY = /\d|https?:|www\.|@|\.(com|org|net|io)\b/i
+const OWN = Symbol('own') // this browser's own record, among the peers'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-// The torrent askers and answering peers meet on.
-export const swarmFile = () =>
+// The torrent askers and answering peers meet on: the swarm's, or with a
+// name, a test swarm (containers/node/peers.js PEER_SWARM; a page joins one
+// with ?memory=<name>), so test peers never answer real visitors.
+export const swarmFile = (name = '') =>
     new File(
-        [encoder.encode('The Source / private memory / 1')],
+        [
+            encoder.encode(
+                `The Source / private memory / 1${name ? ` / ${name}` : ''}`
+            )
+        ],
         'src-private-memory'
     )
 
@@ -228,12 +244,15 @@ export const privateExtension = (onMessage) =>
 // `groups` groups of columns (how much it can hold), and, with `secret`,
 // a key it proves to askers. `handle` takes each message of its wires.
 // `hintsPerMinute` and `questionsPerSecond` cap what it gives everyone
-// together (a browser gives less than a server). `history` and `push`
-// (element changes kept, and pushed) are for tests.
+// together (a browser gives less than a server). `layout`: how a table
+// built from text (load) is laid out, stated in each offer (contexts.js
+// LAYOUT; one kept a line at a time, sync, has that one). `history` and
+// `push` (element changes kept, and pushed) are for tests.
 export function createAnswerer({
     groups = 1,
     secret = null,
     shape = SHAPE,
+    layout = LAYOUT,
     hintsPerMinute = 120,
     questionsPerSecond = 200,
     history: keep = HISTORY,
@@ -262,7 +281,12 @@ export function createAnswerer({
 
     async function offer(wire) {
         if (!table || !nonces.has(wire)) return
-        const body = { v: table.version, groups, shape: shapeOf(shape) }
+        const body = {
+            v: table.version,
+            groups,
+            shape: shapeOf(shape),
+            layout: shelves ? LAYOUT : layout
+        }
         if (keys) {
             const k = await keys
             Object.assign(body, {
@@ -329,7 +353,7 @@ export function createAnswerer({
     // The table from `text`, built anew (a library server's sources); after
     // the first, only the records that differ change.
     async function load(text, options = {}) {
-        const records = build(text, count, options)
+        const records = build(text, count, { ...options, layout })
         return table
             ? commit(records.map((bytes, index) => [index, bytes]))
             : first(records)
@@ -337,17 +361,24 @@ export function createAnswerer({
 
     // The table kept a line at a time (a browser's library, contexts.js
     // createShelves): `library` as it now stands, room by room; only the
-    // records its new and dropped lines touch change.
+    // records its new and dropped lines touch change. With `offer` false,
+    // and no table yet, the shelves are kept and nothing is offered (too
+    // little to say to others; the browser's own questions still read them,
+    // `own`).
     let shelves = null
-    async function sync(library, { weigh } = {}) {
+    async function sync(library, { weigh, offer = true } = {}) {
         shelves ??= createShelves(count)
         const touched = shelves.sync(library, weigh)
-        return table
-            ? commit(
-                  [...touched].map((index) => [index, shelves.record(index)])
-              )
-            : first(shelves.records())
+        if (table)
+            return commit(
+                [...touched].map((index) => [index, shelves.record(index)])
+            )
+        return offer ? first(shelves.records()) : { version: 0, changes: 0 }
     }
+
+    // The record a question picks, read here, in the clear: this browser's
+    // own questions, which go nowhere. Null with no shelves.
+    const own = (hash) => shelves?.record(hash % count, false) ?? null
 
     // A query whose parts have all come, as words; null until then. A wire
     // has a few queries arriving at most, and each the right size.
@@ -448,6 +479,7 @@ export function createAnswerer({
         handle,
         load: inTurn(load),
         sync: inTurn(sync),
+        own,
         stats,
         get version() {
             return table?.version ?? 0
@@ -464,25 +496,33 @@ export function createAnswerer({
 // at once, the letters typed so far filtering it here (`ask`), which also
 // hides the transport's delay (a query is 64 KiB, which a data channel
 // takes 150 ms or more to carry after a pause). `ask(context, update)` calls
-// update(memory, done) as recall.js's does: memory.js's merge of the
-// peers' answers, or null. With `pinned` (public keys), only peers that
-// prove one are heard; `cautious` keeps risky continuations only where two
-// peers agree.
+// update(memory, done): memory.js's merge of the peers' answers, or null.
+// With `pinned` (public keys), only peers that prove one are heard;
+// `cautious` keeps risky continuations only where two peers agree. `own`
+// (hash -> a record, or a promise of one) is this browser's own table,
+// read in the clear, which votes like a pinned peer.
+//
+// Each peer's records are read by the layout its offer states (contexts.js
+// readable); an offer this asker cannot follow, of another shape or an
+// unreadable layout, is refused and counted (`refused`), so a peer that
+// speaks another dialect shows on the ticker instead of answering nothing.
 export function createAsker({
     pinned = [],
     pinnedOnly = false,
     cautious = false,
+    own = null,
     shape = SHAPE,
     pool = 6
 } = {}) {
-    const peers = new Map() // wire -> { nonce, offer, trusted, hint, version, parts, changing }
+    const peers = new Map() // wire -> { nonce, offer, layout, trusted, hint, version, parts, changing }
     const masks = []
     let filling = null
     let next = 0
     const waiting = new Map() // query id -> { entry, mask, sent, from, timer }
     const fetched = new Map() // key hash -> entry: { asked, versions, records, done, at, waiters }
     let queued = null // the latest entry, waiting for a mask
-    const counts = { asked: 0, answered: 0, dropped: 0 }
+    const counts = { asked: 0, answered: 0, dropped: 0, refused: 0 }
+    const refused = new WeakSet() // wires counted in `refused`, once each
 
     // Masks are most of an asker's work (about 130 ms each): a few are kept
     // made, and the latest fetch waits for the next if none is left.
@@ -508,18 +548,25 @@ export function createAsker({
         [...peers.values()].filter((peer) => peer.hint || peer.parts).length
 
     async function onOffer(message, wire, peer) {
+        // Offers from before layouts were stated (2026-12-02) used this one.
+        const layout = readable(message.layout ?? LAYOUT, shape.record)
         if (
             !sameShape(message.shape, shape) ||
+            !layout ||
             !(message.groups >= 1 && message.groups <= MAX_GROUPS) ||
             !(message.v >= 1)
-        )
+        ) {
+            if (!refused.has(wire)) counts.refused++
+            refused.add(wire)
             return
+        }
         const trusted =
             typeof message.key === 'string' &&
             pinned.includes(message.key) &&
             (await verify(message.key, message.sig, proof(peer.nonce)))
         if (pinnedOnly && !trusted) return
         peer.offer = message
+        peer.layout = layout
         peer.trusted = trusted
         if (peer.version === message.v) return
         if (!peer.hint && !peer.parts && holding() >= PEERS) {
@@ -606,6 +653,7 @@ export function createAsker({
             const peer = {
                 nonce: randomHex(32),
                 offer: null,
+                layout: LAYOUT,
                 trusted: false,
                 hint: null,
                 version: 0,
@@ -635,8 +683,8 @@ export function createAsker({
 
     // Continuations with digits, links or addresses, kept only where two
     // peers agree.
-    function careful(answers) {
-        if (!cautious) return answers
+    function careful(answers, wary) {
+        if (!wary) return answers
         const agree = new Map()
         for (const a of answers)
             for (const [text] of a.spans)
@@ -650,27 +698,37 @@ export function createAsker({
     }
 
     // What an entry's records say about a question (its partial word may be
-    // longer than the one the entry was fetched for). Unpinned peers count
-    // for less in the vote, but the memory as a whole counts as fully as the
-    // chat's own (w 1), pinned peers there or not.
-    function memoryOf(entry, asked) {
-        const answers = [...entry.records].map(([wire, record]) => ({
-            ...match(record, asked),
-            w: pinned.length && !peers.get(wire)?.trusted ? UNPINNED : 1
-        }))
-        const memory = merge(careful(answers))
+    // longer than the one the entry was fetched for), each read by its
+    // peer's layout. Unpinned peers count for less in the vote, but the
+    // memory as a whole counts fully (w 1), pinned peers there or not.
+    function memoryOf(entry, asked, wary = cautious) {
+        const answers = [...entry.records].map(([wire, record]) => {
+            if (wire === OWN) return { ...match(record, asked), w: 1 }
+            const peer = entry.layouts.get(wire)
+            return {
+                ...match(record, asked, peer.layout),
+                w: pinned.length && !peer.trusted ? UNPINNED : 1
+            }
+        })
+        const memory = merge(careful(answers, wary))
         return memory.L ? { ...memory, w: 1 } : null
     }
 
     const report = (entry, done) =>
-        entry.waiters.forEach((w) => w.tell(memoryOf(entry, w.asked), done))
+        entry.waiters.forEach((w) =>
+            w.tell(memoryOf(entry, w.asked, w.wary), done)
+        )
 
+    // Done once its own record is read too (a moment, in a worker).
     function settle(entry) {
-        if (entry.done) return
-        entry.done = true
-        entry.at = Date.now()
-        report(entry, true)
-        entry.waiters.clear()
+        if (entry.settling) return
+        entry.settling = true
+        Promise.resolve(entry.own).then(() => {
+            entry.done = true
+            entry.at = Date.now()
+            report(entry, true)
+            entry.waiters.clear()
+        })
     }
 
     // A query done with, all its peers answered or not.
@@ -703,10 +761,24 @@ export function createAsker({
             asked,
             versions: new Map(),
             records: new Map(good ? kept.records : []),
+            layouts: new Map(good ? kept.layouts : []), // wire -> { layout, trusted }, as asked
+            own: null,
+            settling: false,
             done: false,
             at: Date.now(),
             waiters: new Set()
         }
+        if (own)
+            entry.own = Promise.resolve()
+                .then(() => own(asked.hash))
+                .then(
+                    (record) => {
+                        if (!record) return
+                        entry.records.set(OWN, record)
+                        if (!entry.done) report(entry, false)
+                    },
+                    (err) => console.warn('private: own:', err.message || err)
+                )
         fetched.delete(asked.hash)
         fetched.set(asked.hash, entry)
         while (fetched.size > KEEP) fetched.delete(fetched.keys().next().value)
@@ -748,12 +820,17 @@ export function createAsker({
                 groups: peer.offer.groups
             })
             entry.versions.set(wire, peer.version)
+            entry.layouts.set(wire, {
+                layout: peer.layout,
+                trusted: peer.trusted
+            })
         }
         if (!q.sent.size) return finish(id)
         q.timer = setTimeout(() => finish(id), WAIT)
     }
 
-    function ask(context, update) {
+    // `wary`: cautious for this question (the asker's default otherwise).
+    function ask(context, update, { cautious: wary = cautious } = {}) {
         const tell = (memory, done) => {
             try {
                 update(memory, done)
@@ -762,11 +839,11 @@ export function createAsker({
             }
         }
         const asked = question(context)
-        if (!asked || !ready().length) return tell(null, true)
+        if (!asked || !(own || ready().length)) return tell(null, true)
         const entry = fetch(asked)
-        if (entry.done) return tell(memoryOf(entry, asked), true)
-        if (entry.records.size) tell(memoryOf(entry, asked), false)
-        entry.waiters.add({ asked, tell })
+        if (entry.done) return tell(memoryOf(entry, asked, wary), true)
+        if (entry.records.size) tell(memoryOf(entry, asked, wary), false)
+        entry.waiters.add({ asked, tell, wary })
     }
 
     // Fetch the record a context's key picks as its word starts, for the
@@ -774,7 +851,7 @@ export function createAsker({
     // was asked about before (a kept record would have sent none).
     function prefetch(context) {
         const asked = question(context)
-        if (asked && ready().length) fetch(asked, true)
+        if (asked && (own || ready().length)) fetch(asked, true)
     }
 
     const status = () => ({

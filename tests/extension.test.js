@@ -15,9 +15,10 @@ import {
     manifest,
     pack,
     releaseFiles,
+    versionAt,
     terminalPage
 } from '../scripts/extension.js'
-import { amoToken, listing, publish } from '../scripts/stores.js'
+import { amoToken, chromeToken, listing, publish } from '../scripts/stores.js'
 import { unzip, zip } from '../scripts/zip.js'
 
 test('a zip holds what went in, and the same files make the same bytes', () => {
@@ -562,4 +563,79 @@ test('nothing is sent without a yes, or without credentials', async () => {
         false
     )
     assert.equal(calls.length, 0)
+})
+
+test('a version is the build time, always higher, as both stores require', () => {
+    const at = (iso) => versionAt(new Date(iso))
+    assert.equal(at('2026-12-02T15:30:00Z'), '2026.12.2.1530')
+    assert.equal(at('2027-01-05T00:05:00Z'), '2027.1.5.5')
+    const parts = (v) => v.split('.').map(Number)
+    const newer = (a, b) => {
+        const [x, y] = [parts(a), parts(b)]
+        const i = x.findIndex((n, k) => n !== y[k])
+        return i >= 0 && x[i] > y[i]
+    }
+    for (const [later, earlier] of [
+        ['2026-12-02T15:31:00Z', '2026-12-02T15:30:00Z'],
+        ['2026-12-03T00:00:00Z', '2026-12-02T23:59:00Z'],
+        ['2027-01-01T00:00:00Z', '2026-12-31T23:59:00Z']
+    ])
+        assert.ok(newer(at(later), at(earlier)), later)
+    assert.ok(newer(at('2026-12-02T00:00:00Z'), '4.0.1')) // above what the stores have
+    for (const n of parts(at('2099-12-31T23:59:00Z'))) assert.ok(n < 65536)
+})
+
+test('Chrome: a lapsed or missing sign-in signs in again, and the new one is kept', async () => {
+    const kept = path.join(
+        fs.mkdtempSync(path.join(os.tmpdir(), 'token-')),
+        'src',
+        'chrome-token.json'
+    )
+    const grants = []
+    const { fetch } = fakeFetch({
+        'POST /token': (init) => {
+            const form = new URLSearchParams(init.body)
+            grants.push(form.get('grant_type'))
+            if (form.get('refresh_token') === 'old')
+                return { status: 400, body: { error: 'invalid_grant' } }
+            if (form.get('grant_type') === 'authorization_code') {
+                assert.equal(form.get('code'), 'c0de')
+                assert.equal(form.get('code_verifier'), 'v')
+                assert.equal(form.get('redirect_uri'), 'http://127.0.0.1:5')
+                return { access_token: 'new', refresh_token: 'fresh' }
+            }
+            return { access_token: `from ${form.get('refresh_token')}` }
+        }
+    })
+    let signIns = 0
+    const options = {
+        fetch,
+        base: quiet.chromeBase,
+        kept,
+        log: () => {},
+        signIn: async () => (
+            signIns++,
+            { code: 'c0de', redirect: 'http://127.0.0.1:5', verifier: 'v' }
+        )
+    }
+    const env = { CHROME_CLIENT_ID: 'id', CHROME_CLIENT_SECRET: 'shh' }
+    // Nothing kept: a sign-in, kept for you alone.
+    assert.equal(await chromeToken(env, options), 'new')
+    assert.equal(
+        JSON.parse(fs.readFileSync(kept, 'utf8')).refresh_token,
+        'fresh'
+    )
+    assert.equal(fs.statSync(kept).mode & 0o777, 0o600)
+    // Kept: used, no sign-in.
+    assert.equal(await chromeToken(env, options), 'from fresh')
+    // A lapsed one in the environment falls back to the kept one.
+    assert.equal(
+        await chromeToken({ ...env, CHROME_REFRESH_TOKEN: 'old' }, options),
+        'from fresh'
+    )
+    // Every one lapsed: a sign-in again.
+    fs.writeFileSync(kept, JSON.stringify({ refresh_token: 'old' }))
+    assert.equal(await chromeToken(env, options), 'new')
+    assert.equal(signIns, 2)
+    assert.deepEqual(grants.filter((g) => g === 'authorization_code').length, 2)
 })

@@ -22,11 +22,12 @@
 //   memory privately instead (private.js, answering.js): an encrypted query
 //   that the answering peers cannot read; they learn only that a question
 //   came, and when. Any peer can answer: the library servers (counted fully
-//   when the build pins their keys) and browsers, this one too (from what
-//   its terminal kept of the chat), so nothing hangs on a server. One query
-//   per word, fetched as the word starts ({ prefetch: { line } }) and
-//   answering every guess within it; never a follow-up, so how often the
-//   host asks does not depend on what came back.
+//   when the build pins their keys) and browsers; this one's own table
+//   (from the chat it kept) is read in the clear, so nothing hangs on a
+//   server. One query per word, fetched as the word starts ({ prefetch: {
+//   line } }) and answering every guess within it; never a follow-up, so
+//   how often the host asks does not depend on what came back. The
+//   terminal asks the same way, on its 'screen' port.
 // - 'terminal', the extension's terminal (terminal.js): it speaks the
 //   worker's own messages (src/js/writer.js), passed on with guess ids
 //   swapped; the worker reads the chat's conversation, which runs here.
@@ -41,11 +42,8 @@
 import * as answering from './js/answering.js'
 import * as chat from './js/chat.js'
 import { forgetEverything } from './js/commands.js'
-import { config } from './js/config.js'
 import { printElsewhere, say } from './js/print.js'
-import { createAsker } from './js/private.js'
 import { radio, restore } from './js/radio.js'
-import * as recall from './js/recall.js'
 import { state } from './js/state.js'
 import { load as loadText, t } from './js/text.js'
 import { chosen, dropUntried, keepChosen } from './js/writer.js'
@@ -64,7 +62,7 @@ let worker = null
 let running = null // the model the worker holds (writer.js MODELS)
 let ready = false
 let status = null // the worker's last word on itself, for the terminal's ticker
-let current = null // { id, port, theirs, terminal }: the guess being written, by worker id and its asker's own
+let current = null // { id, port, theirs }: the guess being written, by worker id and its asker's own
 let conversation = [] // the chat's last lines: a restarted worker gets them back
 const LINES = 64
 let next = 0
@@ -96,22 +94,6 @@ function start(threads = 0) {
                 ghost: { ...data.ghost, id: current.theirs }
             })
             if (data.ghost.done) current = null
-        }
-        // The worker asks the chat's memory as it writes: the terminal's
-        // chat answers; pages have none.
-        if (data.more && data.more.id === current?.id) {
-            if (current.terminal)
-                current.port.postMessage({
-                    more: { ...data.more, id: current.theirs }
-                })
-            else
-                worker.postMessage({
-                    command: 'memory',
-                    id: data.more.id,
-                    seq: data.more.seq,
-                    memory: null,
-                    done: true
-                })
         }
         if (data.ready) {
             clearTimeout(watchdog)
@@ -202,38 +184,33 @@ function pageGuess(port, { id, line, title, site }) {
     const guessed = (current = {
         id: ++next,
         port,
-        theirs: id,
-        terminal: false
+        theirs: id
     })
-    const asking = Boolean(asker?.ready())
     const text = line.slice(-PAGE_TEXT)
-    worker.postMessage({
-        command: 'guess',
-        id: guessed.id,
-        line: text,
-        memory: null,
-        done: !asking,
-        preface
-    })
-    if (!asking) return
-    asker.ask(text, (memory, done) => {
-        if (current === guessed)
-            worker.postMessage({
-                command: 'memory',
-                id: guessed.id,
-                seq: 0,
-                memory,
-                done
-            })
-    })
+    // Started at once, with what the memory has said by then (the word's
+    // record, fetched as it started, usually); the rest follows.
+    let started = false
+    const send = (memory, done) => {
+        if (current !== guessed) return
+        const id = guessed.id
+        worker.postMessage(
+            started
+                ? { command: 'memory', id, memory, done }
+                : { command: 'guess', id, line: text, memory, done, preface }
+        )
+        started = true
+    }
+    if (asker) asker.ask(text, send)
+    else send(null, true)
+    if (!started) send(null, false)
 }
 
 function onPage(port, message) {
     if (message?.guess) pageGuess(port, message.guess)
     else if (message?.stop) stopFor(port)
     else if (message?.wake) rest()
-    else if (typeof message?.prefetch?.line === 'string' && asker?.ready())
-        asker.prefetch(message.prefetch.line.slice(-PAGE_TEXT))
+    else if (typeof message?.prefetch?.line === 'string')
+        asker?.prefetch(message.prefetch.line.slice(-PAGE_TEXT))
     else if (message?.trace) keepTrace(message.trace)
 }
 
@@ -276,7 +253,6 @@ function onTerminal(port, message) {
             id: ++next,
             port,
             theirs: message.id,
-            terminal: true,
             waiting: ready ? null : message
         }
         if (ready) worker.postMessage({ ...message, id: current.id })
@@ -293,8 +269,9 @@ function onTerminal(port, message) {
 // The radio and the chat run here, so they go on when the popup closes;
 // terminals reach them on 'screen' ports. A terminal sends { command:
 // 'radio' }, { command: 'send', line } (a chat line), { command: 'chat',
-// name } (/chat), and { command: 'ask', id, context } (the chat's memory,
-// for its ghost); it hears { print: { speaker, body, options } } and
+// name } (/chat), { command: 'ask', id, context } and { command:
+// 'prefetch', context } (the swarm's memory, for its ghost: recall.js,
+// never cautious); it hears { print: { speaker, body, options } } and
 // { clear } as the radio and the chat print, { memory: { id, memory, done } },
 // and the ticker's part kept here ({ state }). What is printed while no
 // terminal is open (the next song, the chat) waits for the next one. Both
@@ -336,27 +313,20 @@ chat.useConversation({
 
 // The ticker's part kept here, and the private memory's peers.
 const ticker = () => {
-    const { radio = null, seeding = null, daemon = null } = state.snapshot()
-    const { chat: room = null, memory = null } = state.snapshot()
-    const asking = asker?.status()
-    const served = answerer?.status()
+    const {
+        chat = null,
+        daemon = null,
+        radio = null,
+        seeding = null
+    } = state.snapshot()
+    const { unread = null } = state.snapshot()
     return {
-        chat: room,
+        chat,
         daemon,
-        memory,
+        unread,
+        memory: asker ? answering.status(asker, answerer) : null,
         radio,
-        seeding,
-        private: asking
-            ? {
-                  peers: asking.peers,
-                  ready: asking.ready,
-                  pinned: asking.trusted,
-                  asked: asking.asked,
-                  answered: asking.answered,
-                  dropped: asking.dropped,
-                  ...(served ? { serving: served.chars } : {})
-              }
-            : null
+        seeding
     }
 }
 
@@ -380,10 +350,17 @@ function onScreen(port, { command, line, name, id, context } = {}) {
     else if (command === 'send' && typeof line === 'string') chat.send(line)
     else if (command === 'chat')
         chat.setChat([typeof name === 'string' ? name : ''])
-    else if (command === 'ask' && typeof context === 'string')
-        recall.ask(context, (memory, done) =>
-            port.postMessage({ memory: { id, memory, done } })
+    else if (command === 'ask' && typeof context === 'string' && asker)
+        asker.ask(
+            context,
+            (memory, done) =>
+                port.postMessage({ memory: { id, memory, done } }),
+            { cautious: false }
         )
+    else if (command === 'ask' && typeof context === 'string')
+        port.postMessage({ memory: { id, memory: null, done: true } })
+    else if (command === 'prefetch' && typeof context === 'string')
+        asker?.prefetch(context)
 }
 
 // ------------------------------------------------------------ start
@@ -408,8 +385,8 @@ texts.then(async () => {
         history.replaceState(null, '', `?chat=${encodeURIComponent(kept)}`)
     chat.connect()
     restore()
-    asker = createAsker({ pinned: config.pinned ?? [], cautious: true })
     answerer = answering.answerer()
+    asker = answering.asker(answerer, { cautious: true })
     answering.join({ asker, answerer })
     rest()
     setInterval(showTicker, 500)

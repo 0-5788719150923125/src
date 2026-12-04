@@ -11,7 +11,6 @@ import {
     tuned
 } from '../src/js/rules.js'
 import { quality } from '../src/js/quality.js'
-import { index, lookup } from '../src/js/memory.js'
 
 const toy = {
     name: 'toy',
@@ -97,22 +96,4 @@ test('casual lines carry no noise; spam does', () => {
     ]) {
         assert.ok(part(evaluate(quality, line), 'noise') <= -1.5, line)
     }
-})
-
-test('a lookup can weigh each occurrence', () => {
-    const ix = index(
-        'the word is cherry\nthe word is banana\nthe word is banana\n'
-    )
-    assert.deepEqual(lookup(ix, 'the word is').spans, [
-        [' banana', 2],
-        [' cherry', 1]
-    ])
-    // The first line was written with care; the others count for a tenth.
-    const weighed = lookup(ix, 'the word is', (position) =>
-        position < 19 ? 1 : 0.1
-    )
-    assert.deepEqual(
-        weighed.spans.map(([text]) => text),
-        [' cherry', ' banana']
-    )
 })

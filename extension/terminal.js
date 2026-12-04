@@ -87,11 +87,13 @@ function background() {
     const asking = new Map() // question id -> update
     const post = (message) =>
         port ? port.postMessage(message) : queue.push(message)
-    const here = ({ command, line, name, id, context }) => {
+    // Without a background, the terminal hears no swarm memory (the site
+    // asks from answering.js, which this page does not run).
+    const here = ({ command, line, name, id }) => {
         if (command === 'radio') radio.radio()
         else if (command === 'send') chat.send(line)
         else if (command === 'chat') chat.setChat([name])
-        else if (command === 'ask') recall.ask(context, asking.get(id))
+        else if (command === 'ask') asking.get(id)?.(null, true)
     }
     function heard({ print: line, clear: cleared, memory, state: ticker }) {
         if (line) print(line.speaker, line.body, line.options)
@@ -119,7 +121,8 @@ function background() {
                         'daemon',
                         'memory',
                         'radio',
-                        'seeding'
+                        'seeding',
+                        'unread'
                     ])
                         state.delete(key)
                 })
@@ -147,9 +150,12 @@ function background() {
         send: (line) => post({ command: 'send', line }),
         setChat: (name) => post({ command: 'chat', name })
     })
-    recall.askElsewhere((context, update) => {
-        asking.set(++next, update)
-        post({ command: 'ask', id: next, context })
+    recall.askElsewhere({
+        ask(context, update) {
+            asking.set(++next, update)
+            post({ command: 'ask', id: next, context })
+        },
+        prefetch: (context) => post({ command: 'prefetch', context })
     })
 }
 background()

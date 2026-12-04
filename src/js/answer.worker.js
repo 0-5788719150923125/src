@@ -5,7 +5,8 @@
 // takes (private.js ANSWERED), { close: wire } when one goes, and
 // { library } (room -> lines) as the page starts and after each change.
 // The worker sends back { wire, send } (bytes for that wire) and
-// { status }.
+// { status }. The page's own questions are { own: id, hash }, answered
+// { own: id, record } from the same shelves, in the clear.
 //
 // A browser gives less than a server: a few hints a minute, a few answers
 // a second, in all.
@@ -47,7 +48,8 @@ function wireOf(id) {
 const weigh = (line) => FLOOR + (1 - FLOOR) * evaluate(quality, line).score
 
 // The table, from the library as it now stands; one sync at a time, the
-// latest library next. Nothing is offered until there is enough to say.
+// latest library next. Nothing is offered until there is enough to say,
+// but the shelves are kept from the first line, for its own questions.
 async function sync(library) {
     wanted = library
     if (syncing) return
@@ -60,10 +62,12 @@ async function sync(library) {
                 sum + lines.reduce((n, line) => n + line.length + 1, 0),
             0
         )
-        if (chars < MIN_TEXT && !answerer.version) continue
         const t = performance.now()
         try {
-            const { version, changes } = await answerer.sync(next, { weigh })
+            const { version, changes } = await answerer.sync(next, {
+                weigh,
+                offer: chars >= MIN_TEXT
+            })
             postMessage({
                 status: {
                     version,
@@ -87,6 +91,8 @@ onmessage = ({ data }) => {
                 library[room] = lines.filter((line) => typeof line === 'string')
         sync(library)
     }
+    if (typeof data.own === 'number' && Number.isInteger(data.hash))
+        postMessage({ own: data.own, record: answerer.own(data.hash) })
     if (data.message && typeof data.wire === 'number')
         answerer.handle(data.message, wireOf(data.wire))
     if (typeof data.close === 'number') {

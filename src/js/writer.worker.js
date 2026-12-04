@@ -68,10 +68,8 @@ const PENALTY = 1.3
 // visitor types along with it; only a new guess draws again.
 const TEMPERATURE = 0.7
 const TOP_P = 0.9
-// Tokens between questions to the room's memory while a guess is written.
-const ASK_EVERY = 4
 // A guess never waits for the swarm, but the swarm can correct it: an
-// answer to its first question that comes after it has started, counts for
+// answer to its question that comes after it has started, counts for
 // at least this much (memory.js weight: a match of 24 characters), and
 // disagrees with what it has written rewrites it once, from the start.
 const REWRITE = 0.4
@@ -89,8 +87,7 @@ let lines = [] // the room's conversation
 let from = 0 // the first line the model reads
 let cache = { ids: [], past: null } // what the model has read, and its keys and values
 let turn = 0 // bumped by every guess and stop: work from an older turn stops
-let heard = null // the room's latest word on a question: { id, seq, memory, done }
-let asked = 0 // numbers the questions, so a late answer is not taken for a newer one's
+let heard = null // the swarm's latest word on a guess: { id, memory, done }
 let work = Promise.resolve() // one thing at a time, since all of it shares the cache
 
 const queue = (task) =>
@@ -315,11 +312,13 @@ function firstToken(rest) {
     return firsts.get(rest)
 }
 
-// `memory` is what this tab remembered of how the line goes on (memory.js,
-// merged by recall.js), or null: spans that went on from the end of the
-// line, and the length of the match that found them. The room's peers are
-// asked at the same time; their answers come in `heard` as they arrive
-// (`done` once no more will), and steer what is left to write.
+// `memory` is what the swarm's memory had said of how the line goes on
+// when the guess was asked (memory.js merge, of private.js's answers), or
+// null: spans that went on from the end of the line, and the length of the
+// match that found them. More answers come in `heard` as they arrive
+// (`done` once no more will), and steer what is left to write. One
+// question per guess, never a follow-up: what the swarm is asked, and how
+// often, never depends on what came back.
 //
 // `preface`, when given, is read before the line instead of the room's
 // conversation: the browser extension's guesses in other sites' text
@@ -346,61 +345,35 @@ async function guess(
     const recent = new Set(typed)
     let pending = tail
     // The model writes from the end of `stable`, so the unfinished word comes
-    // first in what it writes; the spans go on from after it. A question's
-    // spans go on from what had been written when it was asked (its
-    // anchor), and count only while what was written since agrees with
-    // them, so an answer that comes late steers the guess only if the guess
-    // has gone its way. When no span agrees any more, and the last question
-    // is closed, the room is asked about the line as it now stands (every
-    // ASK_EVERY tokens at most, less often while it has nothing to say); the
-    // guess writes on meanwhile. The memory counts for its match length, and
-    // for where it came from: text from other rooms than this one counts for
-    // less (memory.js).
-    let question = { seq: 0, anchor: tail, open: !done }
+    // first in what it writes; the spans go on from after it, and count only
+    // while what was written agrees with them, so an answer that comes late
+    // steers the guess only if the guess has gone its way. The memory counts
+    // for its match length (memory.js weight).
+    let open = !done // answers may still come
     let lambda = 0
     let spans = []
     const adopt = (found) => {
         lambda = found ? weight(found.L) * (found.w ?? 1) : 0
         spans = lambda
-            ? found.spans.map(([text, share]) => [
-                  question.anchor + text,
-                  share
-              ])
+            ? found.spans.map(([text, share]) => [tail + text, share])
             : []
     }
     adopt(memory)
     let written = ''
-    let lastAsked = 0
-    let every = ASK_EVERY // doubles each time the room has nothing to say
     let taken = null
     let rewrite = null // the answer that is to rewrite this guess
-    // Take what the room has said, since the last token, about the latest
-    // question (some of it may have come while the guess waited its turn).
+    // Take what the swarm has said since the last token (some of it may
+    // have come while the guess waited its turn).
     const listen = () => {
-        if (
-            !heard ||
-            heard === taken ||
-            heard.id !== id ||
-            heard.seq !== question.seq
-        )
-            return
+        if (!heard || heard === taken || heard.id !== id) return
         taken = heard
         adopt(heard.memory)
         const agrees = spans.some(
             ([span]) => span.startsWith(written) || written.startsWith(span)
         )
-        if (
-            !rewritten &&
-            !question.seq &&
-            written &&
-            lambda >= REWRITE &&
-            !agrees
-        )
+        if (!rewritten && written && lambda >= REWRITE && !agrees)
             rewrite = heard
-        if (heard.done) {
-            question.open = false
-            if (question.seq && !heard.memory) every *= 2
-        }
+        if (heard.done) open = false
     }
     let why = 'end' // why the guess stopped: the model ended the line, or the budget ran out
     let shown = 0
@@ -412,13 +385,6 @@ async function guess(
         const boost = spans.length
             ? boostFrom(spans, written, firstToken)
             : null
-        if (!boost?.size && !question.open && n - lastAsked >= every) {
-            question = { seq: ++asked, anchor: written, open: true }
-            lastAsked = n
-            postMessage({
-                more: { id, seq: question.seq, line: stable + written }
-            })
-        }
         // A guess may not end, or write only spaces, before it has shown
         // something: after a finished message the model's likeliest next
         // token ends the line, and a guess of nothing shows nothing and is
@@ -450,15 +416,9 @@ async function guess(
         scores = await step([token])
         if (n === LENGTH - 1) why = 'length'
     }
-    // Written before its first question closed: the answers still to come
-    // may correct it.
-    while (
-        !rewrite &&
-        !rewritten &&
-        !question.seq &&
-        question.open &&
-        !stopped()
-    ) {
+    // Written before its question closed: the answers still to come may
+    // correct it.
+    while (!rewrite && !rewritten && open && !stopped()) {
         await new Promise((resolve) => setTimeout(resolve, 25))
         listen()
     }
@@ -509,12 +469,7 @@ onmessage = ({ data }) => {
                 )
             )
     } else if (data.command === 'memory') {
-        heard = {
-            id: data.id,
-            seq: data.seq,
-            memory: data.memory,
-            done: data.done
-        }
+        heard = { id: data.id, memory: data.memory, done: data.done }
     } else if (data.command === 'stop') {
         turn++
     }

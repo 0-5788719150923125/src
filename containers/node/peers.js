@@ -1,40 +1,36 @@
 // Peers that remember a library: a crowd that holds text and answers the
-// memory questions browsers ask while their visitors type (memory.js), so
-// what it holds sways the ghost text. The text is cut into slices of at
-// most PEER_MB million characters, each indexed on its own; each peer
-// holds some of them (so no two vote for the same line) and answers from
-// all of its slices as one, and joins the chats in PEER_CHATS through the
-// trackers. They never chat; they only remember.
+// questions browsers ask about it while their visitors type, privately
+// (private.js): in a swarm of its own, from a table of its text made for
+// private retrieval, so what it holds sways the ghost text without the
+// peer learning what is typed. The text is cut into slices of at most
+// PEER_MB million characters; each peer holds some of them (so no two vote
+// for the same line). They never chat; they only remember.
 //
-// Each also answers privately (PEER_PRIVATE, on by default; private.js):
-// in a swarm of its own, from a table of its text made for private
-// retrieval, so the browser extension can ask about what is typed in other
-// sites' fields without the peer learning it. It proves a key to askers,
-// made on its first start and kept in DATA_DIR (peer-key), as a browser
-// keeps its own; its public half is logged, and the extension, built with
-// it in SRC_PINNED_KEYS, counts such peers above the rest. Browsers answer
-// too, so no server is needed (next/private-memory.md).
+// Each proves a key to askers, made on its first start and kept in
+// DATA_DIR (peer-key), as a browser keeps its own; its public half is
+// logged, and the extension, built with it in SRC_PINNED_KEYS, counts such
+// peers above the rest. Browsers answer too, so no server is needed
+// (next/private-memory.md).
 //
 // Two uses: the stack's `library` service (compose profile `public`), whose
 // text is the prose and code of git repositories (PEER_DATA=git,
-// PEER_SOURCES; sources.js), refreshed every PEER_REFRESH hours; and test
-// peers with a biased library (`node main.js --peers`, or the `peers`
-// service, profile `test`).
+// PEER_SOURCES; sources.js), refreshed every PEER_REFRESH hours, in the
+// swarm every browser asks; and test peers with a biased library (`node
+// main.js --peers`, or the `peers` service, profile `test`), in a test
+// swarm of their own (PEER_SWARM), which a page joins with ?memory=<name>,
+// so they never answer real visitors.
 //
 //   PEER_DATA     git, tinystories (children's stories), quijote (Don
 //                 Quijote, in Spanish), or a path to a .txt file
 //   PEER_SOURCES  for git: the repositories (sources.js)
-//   PEER_CHATS    comma-separated chats to answer in (memorytest)
-//   PEER_WEIGHT   how much an answer counts, 0 to 1 (1); browsers scale a
-//                 match by it, and a person's own counts 1
+//   PEER_SWARM    the private swarm to answer in: empty for the real one
+//                 (the default for git), else a test swarm's name
+//                 (memorytest)
 //   PEERS         how many (8; for git, 1: one connection per visitor,
 //                 one answer per server, however much it holds)
 //   PEER_MB       millions of characters per slice, at most (2); for git,
-//                 as many slices as the text needs, up to 16
+//                 one peer holds up to 16 slices
 //   PEER_REFRESH  for git: hours between refreshes (6; 0: never)
-//   PEER_DROP     share of questions left unanswered, to test a flaky chat
-//   PEER_DELAY    most ms an answer is held back, at random (0)
-//   PEER_PRIVATE  answer private questions too (1; 0: not)
 //   PEER_PRIVATE_GROUPS  the private table's size, in groups of 16,384
 //                 records of 256 bytes (4 for git, 16 MiB, about 900,000 characters
 //                 held well; 1 for test data; an asker downloads 1.3 MB a group, once)
@@ -48,18 +44,10 @@ import path from 'node:path'
 import WebTorrent from 'webtorrent'
 import { keysFor, randomHex } from '../../src/js/crypto.js'
 import {
-    combine,
-    index,
-    lookup,
-    memoryExtension,
-    sendMemory
-} from '../../src/js/memory.js'
-import {
     createAnswerer,
     privateExtension,
     swarmFile
 } from '../../src/js/private.js'
-import { roomFile } from '../../src/js/room.js'
 import { describePorts, webrtc } from './webrtc.js'
 
 // Many clients in one process share sockets; the default warns at ten.
@@ -71,19 +59,15 @@ const list = (value) =>
         .map((s) => s.trim())
         .filter(Boolean)
 const DATA = process.env.PEER_DATA || 'tinystories'
-const CHATS = list(process.env.PEER_CHATS || 'memorytest').map((name) =>
-    name.toLowerCase()
-)
-const WEIGHT = Math.min(1, Math.max(0, Number(process.env.PEER_WEIGHT ?? 1)))
+const SWARM = (
+    process.env.PEER_SWARM ?? (DATA === 'git' ? '' : 'memorytest')
+).toLowerCase()
 const PER_PEER = (Number(process.env.PEER_MB) || 2) * 1e6
 const MAX_SLICES = 16
 const REFRESH = (Number(process.env.PEER_REFRESH ?? 6) || 0) * 3600000
 const HEARTBEAT = process.env.HEARTBEAT || '/tmp/alive'
 const TRACKERS = list(process.env.TRACKERS)
-const DROP = Number(process.env.PEER_DROP) || 0
-const DELAY = Number(process.env.PEER_DELAY) || 0
 const DATA_DIR = process.env.DATA_DIR || './data'
-const PRIVATE = process.env.PEER_PRIVATE !== '0'
 const PRIVATE_GROUPS = Math.max(
     1,
     Number(process.env.PEER_PRIVATE_GROUPS) || (DATA === 'git' ? 4 : 1)
@@ -97,7 +81,7 @@ function secretOf(file = path.join(DATA_DIR, 'peer-key')) {
     fs.writeFileSync(file, `${secret}\n`, { mode: 0o600 })
     return secret
 }
-const KEY = PRIVATE ? secretOf() : ''
+const KEY = secretOf()
 const log = (...args) => console.log(new Date().toISOString(), ...args)
 
 // Only what the chat accepts (room.js isPlain): accents folded, curly quotes
@@ -230,25 +214,17 @@ const deal = (parts) =>
         parts.filter((_, i) => i % PEER_COUNT === n)
     )
 
-// A peer's slices, each indexed on its own; none: it holds nothing. The
-// private table holds them all, as one text, in the background (its hint
-// takes a while: about 6 s per group).
+// A peer's slices, as one table, made in the background (its hint takes a
+// while: about 6 s per group); none: it holds nothing.
 function remember(peer, texts) {
+    if (!texts.length) return
+    const chars = texts.reduce((sum, text) => sum + text.length, 0)
     const t = performance.now()
-    peer.memories = texts.map((text) => index(text))
-    peer.chars = texts.reduce((sum, text) => sum + text.length, 0)
-    if (texts.length) {
-        log(
-            `peer ${peer.n}: ${(peer.chars / 1e6).toFixed(2)}M characters in ${texts.length} slice${texts.length > 1 ? 's' : ''}, indexed in ${Math.round(performance.now() - t)} ms`
-        )
-    }
-    if (!peer.answerer || !texts.length) return
-    const p = performance.now()
     peer.answerer
         .load(texts.join('\n'))
         .then(({ version, changes }) =>
             log(
-                `peer ${peer.n}: private table version ${version} (${PRIVATE_GROUPS} groups${version > 1 ? `, ${changes} elements changed` : ''}) in ${Math.round(performance.now() - p)} ms`
+                `peer ${peer.n}: ${(chars / 1e6).toFixed(2)}M characters, private table version ${version} (${PRIVATE_GROUPS} groups${version > 1 ? `, ${changes} elements changed` : ''}) in ${Math.round(performance.now() - t)} ms`
             )
         )
         .catch((err) =>
@@ -256,32 +232,17 @@ function remember(peer, texts) {
         )
 }
 
-// What a peer remembers of how `context` goes on: every slice's lookup,
-// combined as one answer (combine, in memory.js: the slices whose match is
-// near the longest vote, so a line two slices hold counts once), or none.
-const recollect = (peer, context) =>
-    combine(
-        peer.memories.map((memory) => ({ ...lookup(memory, context), w: 1 }))
-    )
-
 function startPeer(n, texts, rtcConfig) {
+    // With several peers, each its own key.
+    const secret = PEER_COUNT > 1 ? `${KEY}:${n}` : KEY
     const peer = {
         n,
-        memories: [],
-        chars: 0,
         wires: 0,
-        asked: 0,
-        matched: 0,
-        answerer: null
+        answerer: createAnswerer({ groups: PRIVATE_GROUPS, secret })
     }
-    if (PRIVATE) {
-        // With several peers, each its own key.
-        const secret = PEER_COUNT > 1 ? `${KEY}:${n}` : KEY
-        peer.answerer = createAnswerer({ groups: PRIVATE_GROUPS, secret })
-        keysFor(secret).then(({ pub }) =>
-            log(`peer ${n}: private key ${pub} (for SRC_PINNED_KEYS)`)
-        )
-    }
+    keysFor(secret).then(({ pub }) =>
+        log(`peer ${n}: private key ${pub} (for SRC_PINNED_KEYS)`)
+    )
     remember(peer, texts)
     const client = new WebTorrent({
         dht: false,
@@ -292,37 +253,12 @@ function startPeer(n, texts, rtcConfig) {
         tracker: { rtcConfig }
     })
     client.on('error', (err) => log(`peer ${n}: ${err.message || err}`))
-    const Memory = memoryExtension((message, wire) => {
-        if (typeof message.q !== 'number' || typeof message.c !== 'string')
-            return
-        const answer = recollect(peer, message.c) ?? { L: 0, spans: [] }
-        peer.asked++
-        if (answer.spans.length) peer.matched++
-        if (Math.random() < DROP) return
-        const send = () =>
-            sendMemory(wire, {
-                a: message.q,
-                L: answer.L,
-                s: answer.spans,
-                w: WEIGHT
-            })
-        if (DELAY) setTimeout(send, Math.random() * DELAY)
-        else send()
+    const Private = privateExtension(peer.answerer.handle)
+    client.seed(swarmFile(SWARM), { announce: TRACKERS }).on('wire', (wire) => {
+        wire.use(Private)
+        peer.wires++
+        wire.once('close', () => peer.wires--)
     })
-    for (const chat of CHATS) {
-        const torrent = client.seed(roomFile(chat), { announce: TRACKERS })
-        torrent.on('wire', (wire) => {
-            wire.use(Memory)
-            peer.wires++
-            wire.once('close', () => peer.wires--)
-        })
-    }
-    if (peer.answerer) {
-        const Private = privateExtension(peer.answerer.handle)
-        client
-            .seed(swarmFile(), { announce: TRACKERS })
-            .on('wire', (wire) => wire.use(Private))
-    }
     return peer
 }
 
@@ -341,16 +277,14 @@ if (!text)
     )
 const peers = deal(slices(text)).map((held, n) => startPeer(n, held, rtcConfig))
 log(
-    `${peers.length} peer${peers.length > 1 ? 's' : ''} remember${peers.length > 1 ? '' : 's'} ${DATA} in ${CHATS.map((c) => `"${c}"`).join(', ')} (open ?chat=${CHATS[0]}), counting ${WEIGHT}; trackers: ${TRACKERS.join(', ') || 'none'}`
+    `${peers.length} peer${peers.length > 1 ? 's' : ''} remember${peers.length > 1 ? '' : 's'} ${DATA} in ${SWARM ? `the test swarm "${SWARM}" (open ?memory=${SWARM})` : 'the private swarm'}; trackers: ${TRACKERS.join(', ') || 'none'}`
 )
 beat()
 setInterval(() => {
     beat()
-    const total = (key) => peers.reduce((sum, p) => sum + p[key], 0)
-    const answered = (key) =>
-        peers.reduce((sum, p) => sum + (p.answerer?.stats[key] ?? 0), 0)
+    const total = (count) => peers.reduce((sum, p) => sum + count(p), 0)
     log(
-        `connections ${total('wires')}, questions ${total('asked')}, answered with a match ${total('matched')}${PRIVATE ? `; private: hints sent ${answered('hints')}, questions ${answered('questions')}` : ''}`
+        `connections ${total((p) => p.wires)}, hints sent ${total((p) => p.answerer.stats.hints)}, questions ${total((p) => p.answerer.stats.questions)}`
     )
 }, 30000).unref?.()
 

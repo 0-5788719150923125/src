@@ -2,7 +2,7 @@
 
 *Field notes on how one swarm could become three, and what languages do to stay one.*
 
-> Status: notes, written 2026-12-02, after the user asked for an upgrade path. A new build reaches the web at once, but the extensions wait on two stores' reviews, and the swarm must not split into the site, Firefox's extension and Chrome's. Nothing here is built. One finding is about today's code: the private table's layout is agreed on nowhere (see "Agreements Nobody States").
+> Status: notes, written 2026-12-02, after the user asked for an upgrade path. A new build reaches the web at once, but the extensions wait on two stores' reviews, and the swarm must not split into the site, Firefox's extension and Chrome's. Part of it was built the same day (see "What Was Built", at the end): the private table's layout is now stated in every offer and followed by askers, what a peer cannot understand is counted, and the open memory is gone, so the terminal and the extension ask one way.
 
 ---
 
@@ -36,11 +36,11 @@ That `/ 1` at the end of the private memory's name is a version number inside a 
 
 ### Greetings
 
-When two peers connect, each lists the extensions it speaks (`src_chat`, `src_memory`, `src_pir`), and each sends the other only what the other has listed. BitTorrent designed this for exactly the problem we have: thousands of clients by different authors, updated at different times, sharing one network. A peer that doesn't know a name just never hears those messages.
+When two peers connect, each lists the extensions it speaks (`src_chat`, `src_pir`; `src_memory` too, until 2026-12-02), and each sends the other only what the other has listed. BitTorrent designed this for exactly the problem we have: thousands of clients by different authors, updated at different times, sharing one network. A peer that doesn't know a name just never hears those messages.
 
 ### Grammar
 
-Chat messages and the open memory's questions are JSON. Readers take the fields they know and ignore the rest, so a newer build can add a word without confusing an older one. The open memory already handles different context lengths this way: the asker sends up to 160 characters, and the answerer uses as many as its own index reaches. The private memory's messages are binary, a type byte first. An unknown type is dropped.
+Chat messages are JSON. Readers take the fields they know and ignore the rest, so a newer build can add a word without confusing an older one. (The open memory's questions did the same with context lengths: the asker sent up to 160 characters, and the answerer used as many as its own index reached.) The private memory's messages are binary, a type byte first. An unknown type is dropped; the offer is JSON, and gained a field the same way (see "What Was Built").
 
 ### Things said once and passed along
 
@@ -129,7 +129,7 @@ And some people will run an old build forever. The aim isn't to stop that. It's 
 
 - Clocks: servers rebuild from source every 30 minutes; the site deploys in seconds, and a tab keeps its code until reloaded; Chrome checks for extension updates every few hours, Firefox about daily; a store review takes hours to weeks (ours unmeasured).
 - Place names: `The Source / focus / <chat>` (`roomFile`, `room.js`), `The Source / private memory / 1` (`swarmFile`, `private.js`).
-- Greetings: `src_chat` (`room.js`), `src_memory` (`memory.js`), `src_pir` (`private.js`), all through `wire.js`.
+- Greetings: `src_chat` (`room.js`), `src_pir` (`private.js`), through `wire.js`; `src_memory` (the open memory) is gone since 2026-12-02.
 - Stated and refused: `shapeOf` (`cols`, `n`, `sigma`, `p`, `record`, `seed`) in `private.js`, checked by `sameShape` in `onOffer`.
 - Assumed: `KEY` 12, `TAGS` [24, 48, 64], `SPAN` 30, `SLOT` 40, `SLOTS` 6, `KEY_SEED` 1, `TAG_SEED` 2 (`contexts.js`).
 - Gossip: `signed` covers `[room, id, at, message]`, `AGE` 10 minutes (`room.js`); `read` in `chat.js` drops what fails `toVerify` or `isPlain`, and only what it reads is passed on.
@@ -143,3 +143,22 @@ And some people will run an old build forever. The aim isn't to stop that. It's 
 - `src/js/state.js` and the ticker: peers heard but not understood.
 - `scripts/privacy.js`'s setup, reused: the last approved zips against the new site and server, before each deploy.
 - `scripts/stores.js`: a log of each submission's wait.
+
+---
+
+## What Was Built
+
+On 2026-12-02 the user chose to do the work at once rather than in staged releases: there are no users yet, so a split costs nothing today, and the path is what matters for later.
+
+**One way to ask.** The open memory is gone. The terminal, on the site and in the extension, asks the swarm's memory the way the extension's page fields always did: a sealed question as each word starts, its answers read as they come. A browser's own table, kept from the chat it has seen, answers its own questions in the clear, since nothing leaves the device. Every chat counts alike (the open search had counted other chats at 0.3, a number nobody had measured). With one way to ask, there is one dialect of the memory to keep, and one algorithm to improve.
+
+**The layout is stated.** Every offer now carries the table's layout: the key (12 characters, its hash seed), the tags (24, 48, 64, their seed), the continuation's length (30 bytes) and the slots per record (6). An asker reads each peer's records by that peer's layout, within bounds it checks, so a later layout is data an older asker follows. The key is the exception: it decides which record a question asks for, so it is the same query for every peer, and an asker refuses a key that is not its own, as it refuses an encryption shape that is not its own. An offer with no layout, from a build before this one, is read as the layout it was built with. A server can build its table in a newer layout today (`createAnswerer({ layout })`), and askers of this build will read it.
+
+Pooled columns, the change measured in `private-memory.md`, would be one more field: the asker reads the whole column it already receives, and an older asker, which knows nothing of the field, reads only its own shelf. That is untested.
+
+**Nothing silent.** An asker counts the peers whose offers it refused, and the ticker shows them (`memory.refused`). A tab counts the chat messages it heard and could not read, another build's format, a clock far off or a forgery (`unread`). Both are counts, never contents.
+
+**No one picks a version.** An extension's version is the time it was built, in UTC (`2026.12.2.1530`: year, month, day, then hours and minutes as one number). Both stores take only versions above the last, and Mozilla never takes one twice, so a clock is all the bookkeeping there is. The version tells nobody what changed; the features an offer states do that, and the stores' notes say it in words.
+
+**Still to build:** a feature list in the handshake, for the chat (signatures that can carry two forms, wider text); the check that runs the last approved zips against the new site and servers; a log of how long each store's review takes; servers counting the layouts their askers can read.
+

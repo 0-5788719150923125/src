@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { keysFor } from '../src/js/crypto.js'
+import { LAYOUT, build, readable, recordOf } from '../src/js/contexts.js'
 import { SHAPE } from '../src/js/pir.js'
 import { createAnswerer, createAsker } from '../src/js/private.js'
 import { ask, connect, ready, spansOf, until } from './wires.js'
@@ -294,4 +295,43 @@ test('loads and syncs take turns: two at once make one first table', async () =>
         })
     ])
     assert.deepEqual([one.version, two.version], [1, 2])
+})
+
+test('an asker follows the layout an offer states, within bounds', async () => {
+    const other = { ...LAYOUT, tags: [24, 48], span: 40, slots: 5 }
+    const { asker } = await pair({ layout: other })
+    const memory = await ask(asker, 'they say the archives say the sig')
+    // Continuations of up to 40 bytes, where the old layout kept 30.
+    assert.deepEqual(spansOf(memory), ['nal started before the network did'])
+    assert.equal(asker.status().refused, 0)
+})
+
+test('an offer it cannot follow is refused and counted, never misread', async () => {
+    const asker = createAsker({ shape: S })
+    for (const answering of [
+        { layout: { ...LAYOUT, key: 16 } }, // another key: another record
+        { layout: { ...LAYOUT, tags: [64, 48] } }, // tags that do not grow
+        { shape: { ...S, n: 1024 } } // another puzzle: refused, as ever
+    ]) {
+        const answerer = createAnswerer({ shape: S, ...answering })
+        await answerer.load(ARCHIVES)
+        connect(asker, answerer)
+    }
+    await until(() => asker.status().refused === 3)
+    assert.equal(asker.status().ready, 0)
+    assert.equal(readable(LAYOUT).span, LAYOUT.span)
+    assert.equal(readable({ ...LAYOUT, span: 300 }), null) // past a length byte
+    assert.equal(readable({ ...LAYOUT, slots: 7 }), null) // does not fit
+})
+
+test("a browser's own table answers its questions, with no peer at all", async () => {
+    const records = build(ARCHIVES, S.cols)
+    const asker = createAsker({
+        shape: S,
+        own: (hash) => records[hash % S.cols]
+    })
+    const memory = await ask(asker, 'they say the archives say the sig')
+    assert.deepEqual(spansOf(memory), ['nal started before the'])
+    assert.equal(asker.status().asked, 0) // nothing went out
+    assert.equal(recordOf({ hash: 70 }, S.cols), 70 % S.cols)
 })

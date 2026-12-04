@@ -40,7 +40,7 @@ const { values: args } = parseArgs({
         domain: { type: 'string' },
         peers: { type: 'string' },
         data: { type: 'string', default: 'tinystories' },
-        chat: { type: 'string', default: 'memorytest' },
+        swarm: { type: 'string', default: 'memorytest' },
         help: { type: 'boolean', short: 'h' }
     }
 })
@@ -48,7 +48,7 @@ const { values: args } = parseArgs({
 if (args.help) {
     console.log(`usage: node main.js [--build | --test | --deploy | --undeploy [--yes]]
                     [--port N] [--host ADDR] [--out DIR] [--project NAME] [--domain NAME]
-       node main.js --peers N [--data tinystories|quijote|git|FILE] [--chat NAME]
+       node main.js --peers N [--data tinystories|quijote|git|FILE] [--swarm NAME]
        node main.js --extension | --publish chrome|firefox|all [--yes]
        node main.js --privacy chromium|firefox|all
        node main.js --trace
@@ -62,8 +62,9 @@ if (args.help) {
               CNAME, cache rule and mirror; shows the plan and asks first
               (--yes skips the question)
   --peers N   start N test peers that remember a library and answer the
-              ghost text's memory questions in a chat (default memorytest;
-              open http://localhost:8000/?chat=memorytest to meet them)
+              ghost text's memory questions privately, in a test swarm
+              (default memorytest; open http://localhost:8000/?memory=memorytest
+              to meet them)
   --extension build the browser extension into build/extension/ (a folder
               to load unpacked, and a zip, per browser, and the source
               archive addons.mozilla.org's reviewers build from)
@@ -107,7 +108,7 @@ or run them in the stack: PEERS=${args.peers} PEER_DATA=${args.data} docker comp
         PEER_DATA: ['tinystories', 'quijote', 'git'].includes(args.data)
             ? args.data
             : path.resolve(args.data),
-        PEER_CHATS: args.chat,
+        PEER_SWARM: args.swarm,
         TRACKERS: trackerList().join(','),
         DATA_DIR: path.join(ROOT, 'data', 'peers')
     }
@@ -194,7 +195,7 @@ async function run() {
         // From a git checkout only: the archive lists what git knows of
         // (a tree unpacked from one, as a store's reviewers build, has none).
         const source = fs.existsSync(path.join(ROOT, '.git'))
-            ? sourceArchive()
+            ? sourceArchive(undefined, { version: built.version })
             : null
         console.log(
             source

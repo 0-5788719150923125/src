@@ -28,16 +28,47 @@
 import { folded } from './memory.js'
 
 export const RECORD = 256 // bytes, as pir.js's SHAPE.record
-export const KEY = 12 // characters the record is chosen by
-export const TAGS = [24, 48, 64] // longer contexts an entry is tagged with
-export const SPAN = 30 // bytes of continuation an entry carries, at most
+// How the table is laid out, stated in every offer (private.js), so a
+// later layout is data an older asker follows rather than a change it
+// misreads. `key` and `keySeed` pick the record, and so the query: an asker
+// needs them to be its own. The rest says how to read a record, and an
+// asker reads any layout within bounds (readable).
+export const LAYOUT = Object.freeze({
+    key: 12, // characters the record is chosen by
+    keySeed: 1,
+    tags: Object.freeze([24, 48, 64]), // longer contexts an entry is tagged with
+    tagSeed: 2,
+    span: 30, // bytes of continuation an entry carries, at most
+    slots: 6 // entries a record holds
+})
+export const { key: KEY, tags: TAGS, span: SPAN, slots: SLOTS } = LAYOUT
+const { keySeed: KEY_SEED, tagSeed: TAG_SEED } = LAYOUT
 export const NEAR = 0.75 // matches within a quarter of the longest count too (as memory.js)
-const COUNT_AT = 2 * (1 + TAGS.length) // in a slot: the tags, then the count and the length
-const HEADER = COUNT_AT + 2
-export const SLOT = HEADER + SPAN // bytes
-export const SLOTS = Math.floor(RECORD / SLOT)
-const KEY_SEED = 1
-const TAG_SEED = 2
+// In a slot: the tags, then the count and the length, then the continuation.
+const countAt = (layout) => 2 * (1 + layout.tags.length)
+export const slotOf = (layout) => countAt(layout) + 2 + layout.span
+export const SLOT = slotOf(LAYOUT) // bytes
+
+// A layout as an offer states it, if this code can read records laid out
+// so, else null: the same key, up to four tags longer than the key and
+// growing, continuations a length byte can say, slots that fit a record.
+const whole = (n, low, high) => Number.isInteger(n) && n >= low && n <= high
+export function readable(layout, record = RECORD) {
+    if (!layout || typeof layout !== 'object') return null
+    const { key, keySeed, tags, tagSeed, span, slots } = layout
+    if (key !== KEY || keySeed !== KEY_SEED) return null
+    if (
+        !Array.isArray(tags) ||
+        tags.length > 4 ||
+        !tags.every((t, i) => whole(t, (tags[i - 1] ?? key) + 1, 1024)) ||
+        !whole(tagSeed, 0, 2 ** 32 - 1) ||
+        !whole(span, 1, 255) ||
+        !whole(slots, 1, record)
+    )
+        return null
+    const stated = { key, keySeed, tags: [...tags], tagSeed, span, slots }
+    return slots * slotOf(stated) <= record ? stated : null
+}
 
 const isSpace = (ch) => ch === ' ' || ch === '\n' || ch === '\t' || ch === '\r'
 
@@ -52,25 +83,26 @@ function hash(text, seed) {
     return (h ^ (h >>> 16)) >>> 0
 }
 
-const tag = (text) => 1 + (hash(text, TAG_SEED) % 65535)
+const tag = (text, seed) => 1 + (hash(text, seed) % 65535)
 
-// The tags of the contexts before position `at` of folded text: KEY's, then
-// each of TAGS' (0 where the text is too short).
-const tagsAt = (match, at) => [
-    tag(match.slice(at - KEY, at)),
-    ...TAGS.map((k) => (at >= k ? tag(match.slice(at - k, at)) : 0))
+// The tags of the contexts before position `at` of folded text, by a
+// layout: its key's, then each of its tags' (0 where the text is too
+// short).
+const tagsAt = (match, at, { key, tags, tagSeed } = LAYOUT) => [
+    tag(match.slice(at - key, at), tagSeed),
+    ...tags.map((k) => (at >= k ? tag(match.slice(at - k, at), tagSeed) : 0))
 ]
 
 // A continuation as at most SPAN bytes of UTF-8, cut after its last whole
 // word (a ghost that ends mid-word gets finished wrong), or between
 // characters when one word fills it.
 const encoder = new TextEncoder()
-function clip(text) {
+function clip(text, span = SPAN) {
     const bytes = encoder.encode(text)
-    if (bytes.length <= SPAN) return bytes
-    const space = bytes.subarray(0, SPAN + 1).lastIndexOf(0x20)
+    if (bytes.length <= span) return bytes
+    const space = bytes.subarray(0, span + 1).lastIndexOf(0x20)
     if (space > 0) return bytes.slice(0, space)
-    let end = SPAN
+    let end = span
     while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--
     return bytes.slice(0, end)
 }
@@ -80,13 +112,14 @@ function clip(text) {
 // The records of a table of `count` (a multiple of pir.js's columns),
 // from `text`: lines of remembered text. With `weigh`, an occurrence
 // counts for weigh(position) instead of 1 (the library weighs by how well a
-// line was written); the count kept is rounded, at least 1.
-export function build(text, count, { weigh = null } = {}) {
+// line was written); the count kept is rounded, at least 1. `layout`: how
+// records are laid out (readable: another layout keeps the key).
+export function build(text, count, { weigh = null, layout = LAYOUT } = {}) {
     const match = folded(text)
     const shelves = new Map() // record -> Map(entry id -> entry)
     for (let at = KEY; at < text.length; at++) {
         if (!isStart(match, at)) continue
-        const found = entryAt(text, match, at, count)
+        const found = entryAt(text, match, at, count, layout)
         const entry = shelve(shelves, found)
         entry.score += weigh ? weigh(at) : 1
         entry.last = at
@@ -96,7 +129,11 @@ export function build(text, count, { weigh = null } = {}) {
         all.subarray(i * RECORD, (i + 1) * RECORD)
     )
     for (const [record, shelf] of shelves)
-        write(records[record], place(best([...shelf.values()])))
+        write(
+            records[record],
+            place(best([...shelf.values()], layout.slots), [], layout.slots),
+            layout
+        )
     return records
 }
 
@@ -105,10 +142,10 @@ const isStart = (match, at) => isSpace(match[at - 1]) && !isSpace(match[at])
 // The entry for the word starting at `at` of `text` (`match`, its folded
 // copy): the record its key picks, its tags, what followed to the end of
 // the line, and an id that is the same wherever the same entry is made.
-function entryAt(text, match, at, count) {
+function entryAt(text, match, at, count, layout = LAYOUT) {
     const end = text.indexOf('\n', at)
-    const span = clip(text.slice(at, end < 0 ? text.length : end))
-    const tags = tagsAt(match, at)
+    const span = clip(text.slice(at, end < 0 ? text.length : end), layout.span)
+    const tags = tagsAt(match, at, layout)
     return {
         record: hash(match.slice(at - KEY, at), KEY_SEED) % count,
         tags,
@@ -214,12 +251,15 @@ export function createShelves(count) {
     }
 
     // A record as it now stands: its kept entries stay in their slots.
+    // `keep` false only reads it (the browser's own questions), leaving
+    // the slots to the table's next change.
     const layouts = new Map() // record -> entry ids by slot
-    function record(index) {
+    function record(index, keep = true) {
         const slots = place(
             best([...(shelves.get(index)?.values() ?? [])]),
             layouts.get(index)
         )
+        if (!keep) return write(new Uint8Array(RECORD), slots)
         if (slots.some(Boolean))
             layouts.set(
                 index,
@@ -236,8 +276,8 @@ export function createShelves(count) {
     }
 }
 
-// The SLOTS entries a record keeps, best first.
-function best(entries) {
+// The `slots` entries a record keeps, best first.
+function best(entries, slots = SLOTS) {
     const repeated = new Map() // key tag and continuation -> score over all its entries
     const of = ({ tags, span }) => `${tags[0]} ${span.join(',')}`
     for (const entry of entries)
@@ -249,15 +289,15 @@ function best(entries) {
                 b.score - a.score ||
                 b.last - a.last
         )
-        .slice(0, SLOTS)
+        .slice(0, slots)
 }
 
 // The kept entries by slot: each in the slot it had, if it had one, else
 // a free slot, best first. `had`: entry ids by slot (none: a new record).
-function place(kept, had = []) {
+function place(kept, had = [], count = SLOTS) {
     const byId = new Map(kept.map((entry) => [entry.id, entry]))
     const slots = Array.from(
-        { length: SLOTS },
+        { length: count },
         (_, i) => byId.get(had[i]) ?? null
     )
     const placed = new Set(slots)
@@ -266,40 +306,44 @@ function place(kept, had = []) {
     return slots
 }
 
-function write(out, slots) {
+function write(out, slots, layout = LAYOUT) {
     const view = new DataView(out.buffer, out.byteOffset, out.byteLength)
+    const slot = slotOf(layout)
+    const counted = countAt(layout)
     slots.forEach((entry, i) => {
         if (!entry) return
-        const at = i * SLOT
+        const at = i * slot
         entry.tags.forEach((t, k) => view.setUint16(at + 2 * k, t, true))
-        out[at + COUNT_AT] = Math.min(255, Math.max(1, Math.round(entry.score)))
-        out[at + COUNT_AT + 1] = entry.span.length
-        out.set(entry.span, at + HEADER)
+        out[at + counted] = Math.min(255, Math.max(1, Math.round(entry.score)))
+        out[at + counted + 1] = entry.span.length
+        out.set(entry.span, at + counted + 2)
     })
     return out
 }
 
-// The entries of a record: { tags, count, text }.
+// The entries of a record laid out by `layout`: { tags, count, text }.
 const decoder = new TextDecoder()
-export function entries(record) {
+export function entries(record, layout = LAYOUT) {
     const view = new DataView(
         record.buffer,
         record.byteOffset,
         record.byteLength
     )
+    const slot = slotOf(layout)
+    const at0 = countAt(layout)
     const out = []
-    for (let at = 0; at + SLOT <= record.length; at += SLOT) {
-        const count = record[at + COUNT_AT]
-        const length = record[at + COUNT_AT + 1]
-        if (!count || length > SPAN) continue
-        const tags = Array.from({ length: 1 + TAGS.length }, (_, i) =>
+    for (let at = 0; at + slot <= record.length; at += slot) {
+        const count = record[at + at0]
+        const length = record[at + at0 + 1]
+        if (!count || length > layout.span) continue
+        const tags = Array.from({ length: 1 + layout.tags.length }, (_, i) =>
             view.getUint16(at + 2 * i, true)
         )
         out.push({
             tags,
             count,
             text: decoder.decode(
-                record.subarray(at + HEADER, at + HEADER + length)
+                record.subarray(at + at0 + 2, at + at0 + 2 + length)
             )
         })
     }
@@ -309,9 +353,10 @@ export function entries(record) {
 // ------------------------------------------------------------ the asker
 
 // What a question about `context` (the text before the caret) asks: the
-// hash that picks a record (recordOf), the tags to check entries against,
-// and the word being typed, which continuations must begin with. Null when
-// there are fewer than KEY characters before that word.
+// hash that picks a record (recordOf), the tags to check entries against
+// (tagsOf, by each peer's layout), and the word being typed, which
+// continuations must begin with. Null when there are fewer than KEY
+// characters before that word.
 export function question(context) {
     const match = folded(context)
     let start = match.length
@@ -319,33 +364,44 @@ export function question(context) {
     if (start < KEY) return null
     return {
         hash: hash(match.slice(start - KEY, start), KEY_SEED),
-        tags: tagsAt(match, start),
-        partial: context.slice(start)
+        before: match.slice(0, start),
+        partial: context.slice(start),
+        tags: new Map() // layout's tags -> the question's tags by them
     }
+}
+
+// A question's tags by a layout, worked out once for each.
+function tagsOf(asked, layout) {
+    const id = `${layout.tags} ${layout.tagSeed}`
+    if (!asked.tags.has(id))
+        asked.tags.set(id, tagsAt(asked.before, asked.before.length, layout))
+    return asked.tags.get(id)
 }
 
 // The record a question picks at a peer whose table holds `count`. Its
 // column (count being a multiple of the columns) is the same at every peer.
 export const recordOf = (asked, count) => asked.hash % count
 
-// What a retrieved record says about a question, as memory.js's lookup
-// does: L, the characters matched (the longest agreeing tag, and the word
-// being typed), and spans, [continuation, count] pairs after the typed
-// word, most frequent first, from every entry within NEAR of the longest.
-export function match(record, asked) {
+// What a retrieved record, laid out by `layout`, says about a question, as
+// memory.js's lookup did: L, the characters matched (the longest agreeing
+// tag, and the word being typed), and spans, [continuation, count] pairs
+// after the typed word, most frequent first, from every entry within NEAR
+// of the longest.
+export function match(record, asked, layout = LAYOUT) {
     const typed = folded(asked.partial)
+    const tags = tagsOf(asked, layout)
     const found = []
-    for (const entry of entries(record)) {
-        if (entry.tags[0] !== asked.tags[0]) continue
-        let length = KEY
+    for (const entry of entries(record, layout)) {
+        if (entry.tags[0] !== tags[0]) continue
+        let length = layout.key
         for (
             let i = 0;
-            i < TAGS.length &&
-            asked.tags[i + 1] &&
-            entry.tags[i + 1] === asked.tags[i + 1];
+            i < layout.tags.length &&
+            tags[i + 1] &&
+            entry.tags[i + 1] === tags[i + 1];
             i++
         )
-            length = TAGS[i]
+            length = layout.tags[i]
         if (!folded(entry.text).startsWith(typed)) continue
         found.push({
             length,

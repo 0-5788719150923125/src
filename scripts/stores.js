@@ -8,14 +8,21 @@
 // privacy answers are made once in the developer dashboard; after that,
 // this uploads the zip, waits for it to be processed, and submits it for
 // review (or stages it, CHROME_PUBLISH=staged, to publish by hand once
-// approved). OAuth with a refresh token:
+// approved). OAuth:
 //   CHROME_EXTENSION_ID     the item's id, from the dashboard
 //   CHROME_PUBLISHER_ID     Account > Publisher ID in the dashboard
-//   CHROME_CLIENT_ID, CHROME_CLIENT_SECRET, CHROME_REFRESH_TOKEN
-//                           an OAuth client (Google Cloud console, with the
-//                           Chrome Web Store API enabled) and a refresh
-//                           token for the scope
-//                           https://www.googleapis.com/auth/chromewebstore
+//   CHROME_CLIENT_ID, CHROME_CLIENT_SECRET
+//                           an OAuth client of type "Desktop app" (Google
+//                           Cloud console, with the Chrome Web Store API
+//                           enabled; the project may stay in "Testing",
+//                           with you as a test user)
+// The first time, and whenever the sign-in has lapsed (a Testing project's
+// refresh tokens last 7 days), it signs in through the browser, as
+// ../ghost-notes does: Google's consent page, answered at a one-shot
+// listener on 127.0.0.1 (PKCE), for the scope
+// https://www.googleapis.com/auth/chromewebstore. The refresh token is
+// kept outside the repository, readable by you alone (TOKEN_FILE);
+// CHROME_REFRESH_TOKEN, if set, is tried first.
 //
 // addons.mozilla.org, API v5. It uploads the zip to the listed channel,
 // waits for validation, then adds it as a new version, with the source
@@ -27,11 +34,15 @@
 //   AMO_JWT_ISSUER, AMO_JWT_SECRET
 // The add-on's id is the manifest's (scripts/extension.js GECKO_ID).
 //
-// Each store's version must be higher than the one it has: raise
-// "version" in package.json before publishing again.
+// Each store's version must be higher than the one it has, and AMO never
+// takes one twice: the build's version is the time it was built
+// (scripts/extension.js versionAt), so every build's is new.
 
+import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
 import path from 'node:path'
 import { ROOT, readText } from './build.js'
 import { confirm } from './deploy.js'
@@ -39,8 +50,18 @@ import { source, use } from '../src/js/text.js'
 
 export const CHROME = {
     token: 'https://oauth2.googleapis.com/token',
-    api: 'https://chromewebstore.googleapis.com'
+    auth: 'https://accounts.google.com/o/oauth2/v2/auth',
+    api: 'https://chromewebstore.googleapis.com',
+    scope: 'https://www.googleapis.com/auth/chromewebstore'
 }
+// Where the Chrome sign-in's refresh token is kept: never in the
+// repository, so never in a commit, the reviewers' archive or the image.
+export const TOKEN_FILE = path.join(
+    process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'),
+    'src',
+    'chrome-token.json'
+)
+const SIGN_IN_FOR = 10 * 60 * 1000 // ms the browser is waited for
 export const AMO = 'https://addons.mozilla.org'
 // addons.mozilla.org's categories for a new listing (at most 3).
 export const CATEGORIES = [
@@ -56,8 +77,7 @@ const needs = {
         'CHROME_EXTENSION_ID',
         'CHROME_PUBLISHER_ID',
         'CHROME_CLIENT_ID',
-        'CHROME_CLIENT_SECRET',
-        'CHROME_REFRESH_TOKEN'
+        'CHROME_CLIENT_SECRET'
     ],
     firefox: ['AMO_JWT_ISSUER', 'AMO_JWT_SECRET']
 }
@@ -79,24 +99,155 @@ async function answer(response, what) {
 
 // ------------------------------------------------------------ Chrome
 
-export async function chromeToken(
-    env,
-    { fetch = globalThis.fetch, base = CHROME } = {}
-) {
+// A form posted to Google's token endpoint: its reply, and whether Google
+// turned the grant down (a refresh token lapsed or revoked).
+async function tokenRequest(fields, { fetch, base }) {
     const response = await fetch(base.token, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-            client_id: env.CHROME_CLIENT_ID,
-            client_secret: env.CHROME_CLIENT_SECRET,
-            refresh_token: env.CHROME_REFRESH_TOKEN,
-            grant_type: 'refresh_token'
+        body: new URLSearchParams(fields)
+    })
+    if (response.status === 400 || response.status === 401) {
+        const text = await response.text()
+        if (/invalid_grant|unauthorized_client/.test(text))
+            return { refused: text }
+        throw new Error(`Google OAuth: HTTP ${response.status} ${text}`)
+    }
+    return { body: await answer(response, 'Google OAuth') }
+}
+
+const readKept = (file) =>
+    fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
+
+function keep(file, refreshToken) {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(
+        file,
+        `${JSON.stringify({ refresh_token: refreshToken, at: new Date().toISOString() })}\n`,
+        { mode: 0o600 }
+    )
+}
+
+// An access token for the Chrome Web Store: from the refresh token in the
+// environment or kept from the last sign-in, else (none, or Google turned
+// it down) from a new sign-in through the browser, whose refresh token is
+// kept. The tests pass `signIn` and `kept`.
+export async function chromeToken(
+    env,
+    {
+        fetch = globalThis.fetch,
+        base = CHROME,
+        kept = TOKEN_FILE,
+        signIn = browserSignIn,
+        log = console.log
+    } = {}
+) {
+    const client = {
+        client_id: env.CHROME_CLIENT_ID,
+        client_secret: env.CHROME_CLIENT_SECRET
+    }
+    for (const from of [
+        () => env.CHROME_REFRESH_TOKEN,
+        () => readKept(kept).refresh_token
+    ]) {
+        const refresh = from()
+        if (!refresh) continue
+        const { body, refused } = await tokenRequest(
+            { ...client, refresh_token: refresh, grant_type: 'refresh_token' },
+            { fetch, base }
+        )
+        if (body?.access_token) return body.access_token
+        if (refused) log('[chrome] the last sign-in has lapsed')
+    }
+    const { code, redirect, verifier } = await signIn(env, { base, log })
+    const { body, refused } = await tokenRequest(
+        {
+            ...client,
+            code,
+            code_verifier: verifier,
+            redirect_uri: redirect,
+            grant_type: 'authorization_code'
+        },
+        { fetch, base }
+    )
+    if (refused)
+        throw new Error(`Google OAuth: the sign-in was refused: ${refused}`)
+    if (!body?.access_token || !body.refresh_token)
+        throw new Error('Google OAuth: the sign-in gave no tokens')
+    keep(kept, body.refresh_token)
+    log(`[chrome] signed in; kept in ${kept}`)
+    return body.access_token
+}
+
+// Google's consent page in the browser, answered at a one-shot listener on
+// 127.0.0.1 (a Desktop app client may redirect to any port there): the
+// code, the redirect it came to, and the PKCE verifier it is traded with.
+export function browserSignIn(env, { base = CHROME, log = console.log } = {}) {
+    const verifier = base64url(crypto.randomBytes(32))
+    const state = base64url(crypto.randomBytes(16))
+    return new Promise((resolve, reject) => {
+        let timer = null
+        const done = (fn, value) => {
+            clearTimeout(timer)
+            server.close()
+            fn(value)
+        }
+        const server = http.createServer((req, res) => {
+            const url = new URL(req.url, 'http://127.0.0.1')
+            if (url.searchParams.get('state') !== state) {
+                res.writeHead(404).end()
+                return
+            }
+            const error = url.searchParams.get('error')
+            const code = url.searchParams.get('code')
+            res.writeHead(200, { 'Content-Type': 'text/plain' }).end(
+                code
+                    ? 'Signed in to the Chrome Web Store. You can close this tab.'
+                    : `The sign-in was not completed (${error}). You can close this tab.`
+            )
+            if (code) done(resolve, { code, redirect, verifier })
+            else done(reject, new Error(`Google sign-in: ${error}`))
+        })
+        let redirect = ''
+        server.listen(0, '127.0.0.1', () => {
+            redirect = `http://127.0.0.1:${server.address().port}`
+            const url = `${base.auth}?${new URLSearchParams({
+                client_id: env.CHROME_CLIENT_ID,
+                redirect_uri: redirect,
+                response_type: 'code',
+                scope: base.scope,
+                access_type: 'offline',
+                prompt: 'consent',
+                code_challenge: base64url(
+                    crypto.createHash('sha256').update(verifier).digest()
+                ),
+                code_challenge_method: 'S256',
+                state
+            })}`
+            log(
+                `[chrome] sign in to the Chrome Web Store in the browser:\n  ${url}`
+            )
+            const opener =
+                process.platform === 'darwin'
+                    ? ['open', [url]]
+                    : process.platform === 'win32'
+                      ? ['cmd', ['/c', 'start', '', url]]
+                      : ['xdg-open', [url]]
+            spawn(...opener, { stdio: 'ignore', detached: true })
+                .on('error', () => log('[chrome] open that link yourself'))
+                .unref()
+            timer = setTimeout(
+                () =>
+                    done(
+                        reject,
+                        new Error(
+                            'Google sign-in: nothing came back in 10 minutes'
+                        )
+                    ),
+                SIGN_IN_FOR
+            )
         })
     })
-    const body = await answer(response, 'Google OAuth')
-    if (!body.access_token)
-        throw new Error('Google OAuth: no access token in the reply')
-    return body.access_token
 }
 
 export async function publishChrome(
@@ -106,10 +257,11 @@ export async function publishChrome(
         fetch = globalThis.fetch,
         base = CHROME,
         log = console.log,
-        pollEvery = POLL_EVERY
+        pollEvery = POLL_EVERY,
+        signing = {}
     } = {}
 ) {
-    const token = await chromeToken(env, { fetch, base })
+    const token = await chromeToken(env, { fetch, base, log, ...signing })
     const item = `publishers/${encodeURIComponent(env.CHROME_PUBLISHER_ID)}/items/${encodeURIComponent(env.CHROME_EXTENSION_ID)}`
     const auth = { Authorization: `Bearer ${token}` }
     log(`[chrome] uploading ${path.basename(archive)}`)

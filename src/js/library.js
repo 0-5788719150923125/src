@@ -1,19 +1,19 @@
-// What this tab remembers of the rooms it has been in: their lines, sent and
-// received, kept in this browser so they outlast the page. It answers the
-// room's memory questions (recall.js) from all of them, the room a question
-// came through counting fully and every other room for less (memory.js
-// OTHER_ROOM), and it answers this tab's own questions the same way.
+// What this browser remembers of the chats it has been in: their lines,
+// sent and received, kept so they outlast the page. Its private table is
+// made from them (answering.js, contexts.js), which answers the swarm's
+// questions and this browser's own, every chat alike: a question carries
+// nothing of the chat it came from.
 //
-// The newest ROOM_CHARS of each room are kept, for the ROOMS rooms used
-// last. Rooms have never had a history; with this, their past can surface as
-// suggestions to people who were not there.
+// The newest ROOM_CHARS of each chat are kept, for the ROOMS chats used
+// last. Chats have never had a history; with this, their past can surface
+// as suggestions to people who were not there.
 //
 // Lines are judged by the quality rules (quality.js): a line whose signs of
 // noise (mashing, shouting, repetition, links...) add up to NOISE or less
-// is not kept, and in answers a line counts from FLOOR (plain) up to 1
-// (written with care), so careful writing outweighs the rest.
+// is not kept, and in the table a line counts from a quarter (plain) up to
+// 1 (written with care; answer.worker.js), so careful writing outweighs the
+// rest.
 
-import { OTHER_ROOM, combine, index, lookup } from './memory.js'
 import { quality } from './quality.js'
 import { evaluate, part } from './rules.js'
 
@@ -21,13 +21,11 @@ const KEY = 'library' // localStorage
 const ROOMS = 24
 const ROOM_CHARS = 64000
 const NOISE = -1.5
-const FLOOR = 0.25
 
 // name -> { lines, used }: read when first needed, not as the module loads
 // (the browser extension's background may forget everything first).
 let stored = null
 const kept = () => (stored ??= read())
-const indexes = new Map() // name -> index of that room's text, built when first needed
 let saving = null
 const watchers = new Set()
 
@@ -63,11 +61,8 @@ export function remember(room, line) {
         chars -= chat.lines.shift().length + 1
     for (const name of Object.keys(rooms)
         .sort((a, b) => rooms[b].used - rooms[a].used)
-        .slice(ROOMS)) {
+        .slice(ROOMS))
         delete rooms[name]
-        indexes.delete(name)
-    }
-    indexes.delete(room)
     save()
     for (const watcher of watchers) watcher()
 }
@@ -82,48 +77,3 @@ export const snapshot = () =>
 
 // Called after each line kept.
 export const watch = (watcher) => watchers.add(watcher)
-
-// A room's index, with where each line starts and what it counts for. The
-// text starts with a line break too, so the first line can be matched from
-// its start like every other.
-function indexOf(name) {
-    if (!indexes.has(name)) {
-        const { lines } = kept()[name]
-        const starts = []
-        let at = 1
-        for (const line of lines) {
-            starts.push(at)
-            at += line.length + 1
-        }
-        const weights = lines.map(
-            (line) => FLOOR + (1 - FLOOR) * evaluate(quality, line).score
-        )
-        // The line a position falls in, by binary search over the starts.
-        const weigh = (position) => {
-            let lo = 0
-            let hi = starts.length - 1
-            while (lo < hi) {
-                const mid = (lo + hi + 1) >> 1
-                if (starts[mid] <= position) lo = mid
-                else hi = mid - 1
-            }
-            return weights[lo] ?? FLOOR
-        }
-        indexes.set(name, { ...index('\n' + lines.join('\n') + '\n'), weigh })
-    }
-    return indexes.get(name)
-}
-
-// How `context` goes on, by every room this tab remembers, `current` being
-// the room the question came through: { L, w, spans }, or null.
-export function answer(context, current) {
-    return combine(
-        Object.keys(kept()).map((name) => {
-            const room = indexOf(name)
-            return {
-                ...lookup(room, context, room.weigh),
-                w: name === current ? 1 : OTHER_ROOM
-            }
-        })
-    )
-}

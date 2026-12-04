@@ -15,7 +15,6 @@
 
 import * as writer from './writer.js'
 import * as library from './library.js'
-import * as recall from './recall.js'
 import { randomHex, sign, verify } from './crypto.js'
 import { daemonName } from './daemon.js'
 import { keptSecret, signIn, signedIn, you } from './identity.js'
@@ -101,11 +100,7 @@ async function enter(chat) {
     const client = await getChatClient()
     const torrent = client.seed(roomFile(name), { announce: announce() })
     const Chat = chatExtension(receive)
-    torrent.on('wire', (wire) => {
-        wire.use(Chat)
-        recall.attach(wire)
-    })
-    recall.use(torrent, name)
+    torrent.on('wire', (wire) => wire.use(Chat))
     session.room = torrent
 }
 
@@ -161,6 +156,11 @@ function senderAllows(key) {
     return times.length <= SENDER_LIMIT
 }
 
+// Messages heard that this tab could not read: another build's format, a
+// clock too far off, a forgery. Shown on the ticker (`unread`), so a chat
+// split by builds that no longer understand each other is seen, not silent.
+let unread = 0
+
 async function receive(payload, fromWire) {
     if (
         !session.room ||
@@ -170,7 +170,8 @@ async function receive(payload, fromWire) {
         return
     try {
         const { message, sender } = (await read(payload)) ?? {}
-        if (!message || !session.gossip.fresh(payload.id)) return
+        if (!message) return void state.set('unread', ++unread)
+        if (!session.gossip.fresh(payload.id)) return
         if (!senderAllows(sender)) return
         relay(payload, fromWire, session.room.wires)
         notify(`${handle(SPEAKERS.fold)} ${message}`)

@@ -132,10 +132,11 @@ services:
       start_period: 5s
 
   # Test peers for the ghost text's swarm memory: they hold a biased library
-  # (children's stories, or Don Quijote) and answer what browsers in their
-  # room ask while typing. Not part of the stack proper:
+  # (children's stories, or Don Quijote) and answer, privately, what
+  # browsers in their test swarm (PEER_SWARM) ask while typing. Not part of
+  # the stack proper:
   #   docker compose --profile test up -d --build peers
-  # then open the site at ?chat=memorytest.
+  # then open the site at ?memory=memorytest.
   peers:
     <<: [*app, *node]
     profiles: [test]
@@ -147,9 +148,7 @@ services:
       TRACKERS: ws://tracker:8002,${PUBLIC_TRACKERS:-wss://tracker.openwebtorrent.com,wss://open.ftorrent.com,wss://tracker.novage.com.ua,wss://tracker.webtorrent.dev}
       PEERS: ${PEERS:-8}
       PEER_DATA: ${PEER_DATA:-tinystories}
-      PEER_CHATS: ${PEER_CHATS:-memorytest}
-      PEER_DROP: ${PEER_DROP:-0}
-      PEER_DELAY: ${PEER_DELAY:-0}
+      PEER_SWARM: ${PEER_SWARM:-memorytest}
       DATA_DIR: /data
     volumes:
       - peers:/data
@@ -157,8 +156,7 @@ services:
   # The library: peers that remember the prose and code of the git
   # repositories in PEER_SOURCES (cloned into the `library` volume, read
   # again every PEER_REFRESH hours) and answer the ghost text's memory
-  # questions in the chats the seeder relays (CHATS), each answer counting
-  # PEER_WEIGHT (0 to 1; a person's own counts 1). Like the seeder, it is on
+  # questions privately, in the swarm every browser asks. Like the seeder, it is on
   # the host's network so browsers anywhere reach it, with its own UDP range
   # (PEER_WEBRTC_PORTS) to open in the firewalls. With no sources it idles.
   library:
@@ -172,11 +170,8 @@ services:
     environment:
       PEER_DATA: git
       PEER_SOURCES: ${PEER_SOURCES:-}
-      PEER_CHATS: ${CHATS:-trade}
-      PEER_WEIGHT: ${PEER_WEIGHT:-1}
       PEER_REFRESH: ${PEER_REFRESH:-6}
       PEER_MB: ${PEER_MB:-2}
-      PEER_PRIVATE: ${PEER_PRIVATE:-1}
       PEER_PRIVATE_GROUPS: ${PEER_PRIVATE_GROUPS:-4}
       PEERS: ${LIBRARY_PEERS:-0}
       TRACKERS: ws://${BIND_ADDRESS:-127.0.0.1}:${TRACKER_PORT:-8002},${PUBLIC_TRACKERS:-wss://tracker.openwebtorrent.com,wss://open.ftorrent.com,wss://tracker.novage.com.ua,wss://tracker.webtorrent.dev}

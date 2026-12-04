@@ -65,39 +65,36 @@ export const isReady = () => ready
 const listeners = []
 export const onReady = (listener) => listeners.push(listener)
 
+// What the swarm's memory is asked about `line`: it, after the
+// conversation's last lines.
+const contextOf = (line) => [...lines.slice(-4), line].join('\n')
+
 // Ask for a guess at the rest of `line`. `onGhost` receives { text } for
 // each piece as it is written, then { done: true }. Returns the guess's id.
-// The guess starts at once, with this tab's own memory; what the room
-// remembers (recall.js) follows as it arrives.
+// The guess starts at once, with what the swarm's memory (recall.js) has
+// said by then (the word's record, fetched as it started, usually); the
+// rest follows as it arrives.
 export function guess(line, onGhost) {
     const id = ++next
     current = { id, onGhost }
-    ask(id, 0, line, (memory, done) =>
+    let started = false
+    recall.ask(contextOf(line), (memory, done) => {
+        if (current?.id !== id) return
+        if (started)
+            return worker.postMessage({ command: 'memory', id, memory, done })
+        started = true
         worker.postMessage({ command: 'guess', id, line, memory, done })
-    )
+    })
+    if (!started) {
+        started = true
+        worker.postMessage({ command: 'guess', id, line, memory: null })
+    }
     return id
 }
 
-// Put question `seq` of guess `id` to the room's memory, about how `line`
-// goes on after the conversation's last lines. The first word (this tab's
-// own memory, at once) goes to `first` if given; the rest, as it comes, to
-// the worker.
-function ask(id, seq, line, first = null) {
-    const send = (memory, done) => {
-        if (current?.id !== id) return
-        if (first) {
-            const start = first
-            first = null
-            return start(memory, done)
-        }
-        worker.postMessage({ command: 'memory', id, seq, memory, done })
-    }
-    try {
-        recall.ask([...lines.slice(-4), line].join('\n'), send)
-    } catch {
-        send(null, true)
-    }
-}
+// A word of `start` (the line before the word being typed) begins: what
+// the memory holds for it is fetched now, for the guesses within it.
+export const prefetch = (start) => recall.prefetch(contextOf(start))
 
 export function stop() {
     current = null
@@ -196,9 +193,6 @@ function start(threads = 0) {
         }
         if (data.ghost && data.ghost.id === current?.id)
             current.onGhost(data.ghost)
-        // The guess has outrun what the room remembered: ask again.
-        if (data.more && data.more.id === current?.id)
-            ask(data.more.id, data.more.seq, data.more.line)
         if (data.ready) {
             clearTimeout(watchdog)
             ready = true

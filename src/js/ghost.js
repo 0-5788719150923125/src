@@ -31,6 +31,7 @@ let line = '' // the line as last seen
 let timer = null
 let watchdog = null
 let retries = 0 // for the line as it stands
+let started = null // the line before its last word, as last fetched for
 
 const isCommand = (text) => text.trimStart().startsWith('/')
 const atEnd = () =>
@@ -92,6 +93,14 @@ function changed(again = false) {
     if (input.value === line && !again) return draw()
     if (input.value !== line) retries = 0
     line = input.value
+    // A word starts, or typing goes on in another: what the swarm holds
+    // for it is fetched while it is typed (writer.prefetch), so the guesses
+    // within it need not wait.
+    const start = line.replace(/\S+$/, '')
+    if (start !== started && !isCommand(line) && writer.isReady()) {
+        started = start
+        writer.prefetch(start)
+    }
     const rest = shown()
     // Guess anew once the typing pauses, unless the guess still has
     // something to show or is still being written; one running short is

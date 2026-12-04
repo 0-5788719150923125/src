@@ -397,15 +397,30 @@ const SITE_ONLY = new Set([
     '_headers'
 ])
 
-const versionOf = () =>
-    JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
+// The extension's version is when it was built, in UTC: year, month, day,
+// and hours and minutes as one number (2026.12.2.1530 is 15:30 on 2 December
+// 2026). Both stores take only a version above the last they had, and AMO
+// never takes one twice, even of an upload it turned down; a clock only goes
+// up, so no one has to raise it. Four whole numbers, each under 65,536 and
+// with no leading zeros, as Chrome requires and Firefox accepts. A build
+// from the source archive takes the version its release was built with
+// (SRC_VERSION, from release/build.env), so it comes out byte for byte the
+// same.
+export const versionAt = (date = new Date()) =>
+    [
+        date.getUTCFullYear(),
+        date.getUTCMonth() + 1,
+        date.getUTCDate(),
+        date.getUTCHours() * 100 + date.getUTCMinutes()
+    ].join('.')
+const versionOf = (env = process.env) => env.SRC_VERSION || versionAt()
 
 export async function buildExtension({
     out = DEFAULT_OUT,
     browsers = BROWSERS,
     env = process.env
 } = {}) {
-    const version = versionOf()
+    const version = versionOf(env)
     const site = path.join(out, 'site')
     await build(site, { deploy: true })
     const vendor = await fetchVendor()
@@ -416,7 +431,7 @@ export async function buildExtension({
     const release = path.join(out, 'release')
     fs.rmSync(release, { recursive: true, force: true })
     for (const [file, data] of Object.entries(
-        releaseFiles(site, siteIndex, { siteUrl, geckoId })
+        releaseFiles(site, siteIndex, { siteUrl, geckoId, version })
     )) {
         fs.mkdirSync(path.dirname(path.join(release, file)), {
             recursive: true
@@ -493,9 +508,10 @@ export async function buildExtension({
 // release/build.env, and each station's .torrent and song lengths, made
 // from a folder of audio that is not in the source, as release/radio/.
 // Taken from the site's build itself, so they are what shipped.
-export function releaseFiles(site, index, { siteUrl, geckoId }) {
+export function releaseFiles(site, index, { siteUrl, geckoId, version }) {
     const config = JSON.parse(CONFIG.exec(index)[2])
     const settings = {
+        SRC_VERSION: version,
         SRC_SITE_URL: siteUrl,
         FIREFOX_EXTENSION_ID: geckoId,
         SRC_SEED_URL: config.seed,
@@ -524,8 +540,10 @@ export function releaseFiles(site, index, { siteUrl, geckoId }) {
 // The source, for Firefox's reviewers: every file git knows of or would
 // (tracked, and untracked but not ignored), so .env and build/ stay out,
 // and the last build's release files (releaseFiles) under release/.
-export function sourceArchive(out = DEFAULT_OUT, { git = gitFiles } = {}) {
-    const version = versionOf()
+export function sourceArchive(
+    out = DEFAULT_OUT,
+    { git = gitFiles, version = versionOf() } = {}
+) {
     const files = git()
         .filter((file) =>
             fs

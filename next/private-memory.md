@@ -165,7 +165,9 @@ Things that did not help:
 - **Shorter cards** (20 bytes, eight to a shelf): better on stories, worse on code, whose words are long.
 - **Letting the model veto the memory** (the memory may only raise what the model already considers): much worse on held text (73% to 46%), since raising words the model would not pick is most of what the memory does there. A veto for weak matches alone made no difference beyond the noise.
 
-What is still open before the terminal can switch:
+**Built 2026-12-02** (the user's calls): the terminal asks sealed, on the site and in the extension, and the open search is gone. Every chat counts alike. A browser's own table answers its own questions in the clear (nothing leaves the device). The guess no longer asks again as it writes: one question per guess, as the extension's page fields always did, so what is asked never depends on what came back. The gap on held text is accepted for now; one algorithm is easier to improve than two. Timed in headless Chromium against two local test peers (WebRTC on one machine, so no network distance): a whole sealed fetch, both peers answering, took 230 ms at the median and 281 ms at the 90th percentile, never near the 1.5 s limit; the ghost showed 100-200 ms after the last key. Over real networks it is unmeasured: on 2026-12-03 neither library server could be reached in the private swarm from the user's machine.
+
+What was open before the terminal switched:
 
 - **Rooms.** The open search counts the chat you are in fully and other chats at 0.3. A sealed answerer does not know which chat a question came from, and should not. Either every chat counts alike, or the chat's name goes into the shelf's key, and a chat's memory stops reaching other chats.
 - **Latency over real networks.** The test handed answers over instantly. A sealed question is fetched as the word starts, and in the extension the answer is usually back by the next pause; the terminal would do the same.

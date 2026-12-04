@@ -20,8 +20,8 @@ Effective November 28, 2026.
 
 ## What leaves your device
 
-- **Text you type in other sites' fields** (extension only) goes to up to four peers, as an encrypted query they cannot read (see "Typing in other sites' fields", below). It is never stored or added to any memory.
-- **The line you are typing in the terminal** goes to the chat's peers before you press Enter, as questions about its last 160 characters, in the clear: the terminal is a public chat.
+- **Text you type** (in the terminal, and with the extension in other sites' fields) goes to up to four peers, as an encrypted query they cannot read (see "Asking the swarm's memory", below). What you type in a site's field is never stored or added to any memory.
+- **What you type in the terminal** reaches the chat only when you press Enter.
 - **Messages you send** go to everyone in that chat, peer to peer, signed with a key your browser keeps and encrypted in transit. Anyone who knows a chat's name can join it.
 - **Radio songs** are shared with other listeners while the site or the extension runs, so peers see which songs you hold.
 - **Your network address** is seen by the peers you connect to, the public trackers (which also see which chats and stations you join), STUN servers, and Cloudflare's relay.
@@ -45,17 +45,19 @@ A development copy of the extension (loaded unpacked, or as a temporary add-on) 
 - **Hugging Face** serves the model's weights, once.
 - **jsDelivr** serves the site its copy of transformers.js (the extension carries its own).
 - **The public WebTorrent trackers** and **STUN servers** (Google's and Twilio's) help peers find and reach each other. They see network addresses and which chats and stations peers join, never what is said.
-- **The project's servers** (59.src.eco and 95.src.eco) are peers like any other: a tracker, a peer that relays chat and seeds the radio, and a library that answers memory questions. Their logs hold counts, never what was said or asked.
+- **The project's servers** (59.src.eco and 95.src.eco) are peers like any other: a tracker, a peer that relays chat and seeds the radio, and a library that answers encrypted memory questions. Their logs hold counts, never what was said or asked.
 
 ---
 
-## Typing in other sites' fields
+## Asking the swarm's memory
 
-The model guesses better with the swarm's memory: text that peers hold, all of it public already. To ask without telling, the extension uses private information retrieval (SimplePIR, built on the learning-with-errors problem behind post-quantum standards like ML-KEM). A peer computes its answer without learning what was asked, or whether it had an answer. One query goes out as each word starts, each under a fresh secret.
+The model guesses better with the swarm's memory: text that peers hold, all of it public already. To ask without telling, the site's terminal and the extension use private information retrieval (SimplePIR, built on the learning-with-errors problem behind post-quantum standards like ML-KEM). A peer computes its answer without learning what was asked, or whether it had an answer. One query goes out as each word starts, each under a fresh secret.
 
 It does not hide that you are typing, or the rhythm of it, or your network address. A peer that kept queries could read them if this kind of lattice problem is ever broken.
 
-What it never does:
+Your own browser's memory (the chat it has kept) is read on your device, and asks no one.
+
+What the extension never does in other sites' fields:
 
 - Store text typed in a page, add it to any memory, or send it in the clear.
 - Show ghost text, or send a query, in password fields, fields for personal details (payment, address, phone, email, one-time codes, names), search boxes, code editors, or with text after the caret. A page can opt a field out with `data-src-ghost="off"`.
