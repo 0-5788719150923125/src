@@ -4,7 +4,9 @@
 // answer, from what this browser keeps of the chat (library.js), so asking
 // does not hang on the library servers: if they go down, browsers still
 // answer. The same table answers this browser's own questions, in the
-// clear (`own`).
+// clear (`own`), and so does what this browser's visitor wrote in other
+// sites' fields (library.js `writing`, in the extension), which is never
+// offered.
 //
 // Answering runs in a worker (answer.worker.js): the first table and its
 // hint take seconds, and the page stays free. The library is handed to it
@@ -70,7 +72,7 @@ export function answerer() {
             send(wires.get(data.wire), data.send)
         if (data.status) status = data.status
         if (data.own) {
-            reading.get(data.own)?.(data.record ?? null)
+            reading.get(data.own)?.(data.records ?? null)
             reading.delete(data.own)
         }
     }
@@ -91,7 +93,11 @@ export function answerer() {
     const load = (after = 0) => {
         clearTimeout(timer)
         timer = setTimeout(
-            () => worker.postMessage({ library: library.snapshot() }),
+            () =>
+                worker.postMessage({
+                    library: library.snapshot(),
+                    written: library.writing()
+                }),
             after
         )
     }
@@ -100,7 +106,7 @@ export function answerer() {
     return {
         handle: (message, wire) =>
             worker.postMessage({ message, wire: idOf(wire) }),
-        // The record a question's hash picks in this browser's own table.
+        // The records a question's hash picks in this browser's own tables.
         own: (hash) =>
             new Promise((resolve) => {
                 const id = ++next

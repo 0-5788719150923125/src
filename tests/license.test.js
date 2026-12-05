@@ -2,14 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { stamp } from '../scripts/license.js'
 
-test('the copyright year carries its progress, and the holder stays', () => {
+test('the copyright year is the current one, and the holder stays', () => {
     const license =
         'Copyright (c) 2024 Source\n\nPermission is hereby granted, free of charge\n'
     const stamped = stamp(license, new Date(2026, 6, 1))
-    assert.match(stamped, /^Copyright \(c\) 2026\.4\d+ Source\n\nPermission/)
+    assert.equal(stamped, license.replace('2024', '2026'))
+    assert.equal(stamp(stamped, new Date(2026, 11, 31)), stamped)
+    // A fraction left by older runs goes.
     assert.equal(
-        stamp(stamped, new Date(2027, 0, 1)),
-        license.replace('2024', '2027.0')
+        stamp(license.replace('2024', '2026.9260478'), new Date(2027, 0, 1)),
+        license.replace('2024', '2027')
     )
 })
 

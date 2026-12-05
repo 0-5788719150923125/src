@@ -2,7 +2,7 @@
 
 This policy covers The Source: the website at https://src.eco and its browser extension, Source, for Chrome and Firefox.
 
-Effective November 28, 2026.
+Effective December 5, 2026.
 
 ---
 
@@ -10,7 +10,7 @@ Effective November 28, 2026.
 
 - There are no accounts, no analytics, no ads and no tracking. Nothing is sold, and nothing is collected for us to keep.
 - The language model that writes ahead of you runs on your own device.
-- What you type in other sites' fields is never stored, and never leaves your device in a form anyone can read.
+- What you write in other sites' fields is kept on your device, so the ghost text learns how you write. It is never shared, and never leaves your device in a form anyone can read.
 - The terminal is a public chat: what you send there, and the line you are typing, reach the people in that chat.
 - The extension is a peer from the moment it is installed: while the browser runs, it carries the chat, shares the radio's songs with other listeners, and answers other peers' questions from the chat it has seen.
 - As in any peer-to-peer app, the peers you connect to see your network address.
@@ -20,7 +20,7 @@ Effective November 28, 2026.
 
 ## What leaves your device
 
-- **Text you type** (in the terminal, and with the extension in other sites' fields) goes to up to four peers, as an encrypted query they cannot read (see "Asking the swarm's memory", below). What you type in a site's field is never stored or added to any memory.
+- **Text you type** (in the terminal, and with the extension in other sites' fields) goes to up to four peers, as an encrypted query they cannot read (see "Asking the swarm's memory", below). What you write in a site's field is kept on your device for your own ghost text (below), never in anything another peer can ask.
 - **What you type in the terminal** reaches the chat only when you press Enter.
 - **Messages you send** go to everyone in that chat, peer to peer, signed with a key your browser keeps and encrypted in transit. Anyone who knows a chat's name can join it.
 - **Radio songs** are shared with other listeners while the site or the extension runs, so peers see which songs you hold.
@@ -33,7 +33,7 @@ A signature covers a message's text, its chat, its id and its time, so no one ca
 
 ## What is kept on your device
 
-The secret your chat key is made from, the newest chat lines of the chats you have been in (to answer other peers' questions), the songs you hold, the chat you were in, the model you chose, and, in the extension, the terminal's screen until the browser closes. `/reset` in the terminal forgets all of it, and removing the extension removes everything it kept.
+The secret your chat key is made from, the newest chat lines of the chats you have been in (to answer other peers' questions), the songs you hold, the chat you were in, the model you chose, and, in the extension, the terminal's screen until the browser closes, and the newest 64,000 characters you have written in other sites' fields (only what you wrote: not a page's own text around it, nothing from a private window, nothing from the fields listed under "Asking the swarm's memory"). Only your own browser reads what you wrote, to make its guesses sound like you; no other peer can ask for it. What you write can hold personal details, such as the names and addresses in an email, and these are kept with the rest, on your device. `/reset` in the terminal forgets all of it, and removing the extension removes everything it kept.
 
 A development copy of the extension (loaded unpacked, or as a temporary add-on) also keeps a trace of what the ghost text did in the last field used, for bug reports, with every letter and digit masked. It is never sent. Copies installed from a store keep none.
 
@@ -55,12 +55,13 @@ The model guesses better with the swarm's memory: text that peers hold, all of i
 
 It does not hide that you are typing, or the rhythm of it, or your network address. A peer that kept queries could read them if this kind of lattice problem is ever broken.
 
-Your own browser's memory (the chat it has kept) is read on your device, and asks no one.
+Your own browser's memory (the chat it has kept, and in the extension what you wrote) is read on your device, and asks no one.
 
 What the extension never does in other sites' fields:
 
-- Store text typed in a page, add it to any memory, or send it in the clear.
-- Show ghost text, or send a query, in password fields, fields for personal details (payment, address, phone, email, one-time codes, names), search boxes, code editors, or with text after the caret. A page can opt a field out with `data-src-ghost="off"`.
+- Share what you write in a page with any other peer, or send it in the clear.
+- Keep anything typed in a private window.
+- Show ghost text, keep what you type, or send a query, in password fields, fields for personal details (payment, address, phone, email, one-time codes, names), search boxes or code editors. A page can opt a field out with `data-src-ghost="off"`. With text after the caret, there is no ghost text and no query, but what you write is kept, as anywhere else you write (a reply above a quoted email, say).
 - Put anything into a field before you press Tab. Suggestions with numbers, links or email addresses show only when two peers agree on them.
 
 Because the queries come from what you type, and their timing shows when you type, the Firefox extension declares "website content" and "website activity", beside "personal communications" for the chat; its Chrome Web Store listing discloses the same. There is no setting yet to keep the ghost text and stop asking the swarm.
@@ -74,7 +75,7 @@ The design, its parameters and its measurements are in https://github.com/0-5788
 With Node.js 22 or newer, and nothing else installed:
 
 - `node --test tests/privacy.test.js` checks the encryption from an answering peer's side: the cost of the best known attacks (about 2^145 operations, or 2^132 on a quantum computer, by the core-SVP method; the full lattice estimator has not been run yet), that queries look random, that the record asked for cannot be found in one, and that no secret is used twice.
-- `node main.js --privacy chromium` (or `firefox`, or `all`) loads the built extension into a fresh headless browser and types into a page of fields. It checks that sensitive fields get no ghost text, that private answers arrive, and that nothing typed is stored or sent in the clear. A run takes a few minutes, most of it the model's download.
+- `node main.js --privacy chromium` (or `firefox`, or `all`) loads the built extension into a fresh headless browser and types into a page of fields. It checks that sensitive fields get no ghost text, that private answers arrive, that only what was written in ordinary fields is kept, in the extension's own storage, that it steers this browser's own ghost, and that nothing typed is sent in the clear. A run takes a few minutes, most of it the model's download.
 
 Each check was shown to fail when its safeguard was removed.
 

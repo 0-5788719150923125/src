@@ -6,7 +6,8 @@
 // { library } (room -> lines) as the page starts and after each change.
 // The worker sends back { wire, send } (bytes for that wire) and
 // { status }. The page's own questions are { own: id, hash }, answered
-// { own: id, record } from the same shelves, in the clear.
+// { own: id, records } from the same shelves, in the clear, and from what
+// the visitor wrote ({ written }: piece -> lines, never offered).
 //
 // A browser gives less than a server: a few hints a minute, a few answers
 // a second, in all.
@@ -83,16 +84,22 @@ async function sync(library) {
     syncing = false
 }
 
+// Rooms of lines, as the page sends them: only strings kept.
+function roomsOf(value) {
+    const rooms = {}
+    for (const [room, lines] of Object.entries(value))
+        if (Array.isArray(lines))
+            rooms[room] = lines.filter((line) => typeof line === 'string')
+    return rooms
+}
+
 onmessage = ({ data }) => {
-    if (data.library && typeof data.library === 'object') {
-        const library = {}
-        for (const [room, lines] of Object.entries(data.library))
-            if (Array.isArray(lines))
-                library[room] = lines.filter((line) => typeof line === 'string')
-        sync(library)
-    }
+    if (data.written && typeof data.written === 'object')
+        answerer.wrote(roomsOf(data.written), weigh)
+    if (data.library && typeof data.library === 'object')
+        sync(roomsOf(data.library))
     if (typeof data.own === 'number' && Number.isInteger(data.hash))
-        postMessage({ own: data.own, record: answerer.own(data.hash) })
+        postMessage({ own: data.own, records: answerer.own(data.hash) })
     if (data.message && typeof data.wire === 'number')
         answerer.handle(data.message, wireOf(data.wire))
     if (typeof data.close === 'number') {

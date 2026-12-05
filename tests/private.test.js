@@ -335,3 +335,31 @@ test("a browser's own table answers its questions, with no peer at all", async (
     assert.equal(asker.status().asked, 0) // nothing went out
     assert.equal(recordOf({ hash: 70 }, S.cols), 70 % S.cols)
 })
+
+test('what a browser wrote answers its own questions, and no peer', async () => {
+    const answerer = createAnswerer({ shape: S })
+    await answerer.sync({
+        trade: ['the quick brown fox jumps over the lazy dog']
+    })
+    answerer.wrote({
+        1: ['dear aunt, the weather here has been lovely all week']
+    })
+    const peer = createAsker({ shape: S })
+    connect(peer, answerer)
+    await ready(peer)
+    const question = 'so dear aunt, the weather '
+    assert.deepEqual(spansOf(await ask(peer, question)), [])
+    assert.deepEqual(spansOf(await ask(peer, 'the quick brown ')), [
+        'fox jumps over the lazy dog'
+    ])
+    const self = createAsker({ shape: S, own: answerer.own })
+    assert.deepEqual(spansOf(await ask(self, question)), [
+        'here has been lovely all week'
+    ])
+    // A piece kept again replaces its entries.
+    answerer.wrote({ 1: ['dear aunt, the weather here turned cold today'] })
+    const again = createAsker({ shape: S, own: answerer.own })
+    assert.deepEqual(spansOf(await ask(again, question)), [
+        'here turned cold today'
+    ])
+})

@@ -13,7 +13,9 @@
 //
 // Three kinds of port:
 // - 'pen', a page: it sends { guess: { id, line, title, site } } (line:
-//   what is typed before the caret), { stop }, and { wake } when one of its
+//   what is typed before the caret), { stop }, { wrote: { text, was } }
+//   (what the visitor wrote in a field, kept here for this browser's own
+//   guesses: library.js `write`), and { wake } when one of its
 //   fields has the focus while the model is let go; it hears { ready },
 //   then { ghost: { id, text } } as the guess is written, and { ghost: {
 //   id, done } }. Its guesses read the page's title and host before the
@@ -36,12 +38,15 @@
 //   they print comes to the terminal, and its /radio, /chat, chat lines and
 //   memory questions come here (see the screen, below).
 // One guess runs at a time: a new one, from anywhere, stops the last (the
-// field being typed in is the one that matters). Nothing typed in a page is
-// kept, or sent anywhere readable.
+// field being typed in is the one that matters). What the visitor writes in
+// a page's field is kept here, in this browser alone, and answers only its
+// own questions (private.js `wrote`); nothing typed is sent anywhere
+// readable.
 
 import * as answering from './js/answering.js'
 import * as chat from './js/chat.js'
 import { forgetEverything } from './js/commands.js'
+import * as library from './js/library.js'
 import { printElsewhere, say } from './js/print.js'
 import { radio, restore } from './js/radio.js'
 import { state } from './js/state.js'
@@ -212,6 +217,11 @@ function onPage(port, message) {
     else if (typeof message?.prefetch?.line === 'string')
         asker?.prefetch(message.prefetch.line.slice(-PAGE_TEXT))
     else if (message?.trace) keepTrace(message.trace)
+    else if (typeof message?.wrote?.text === 'string')
+        library.write(
+            message.wrote.text,
+            typeof message.wrote.was === 'string' ? message.wrote.was : ''
+        )
 }
 
 // A development install (loaded unpacked, or as a temporary add-on)

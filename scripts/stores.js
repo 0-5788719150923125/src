@@ -31,7 +31,11 @@
 // archive attached for the reviewers (scripts/extension.js sourceArchive).
 // The first time, it creates the listing too: name from the manifest,
 // summary and description from src/text/<language>/extension.md, the MIT
-// license, and CATEGORIES. JWT with an API key from
+// license, and CATEGORIES. Every time, it brings the listing's summary and
+// description, and its privacy policy (PRIVACY.md, as text), up to date,
+// so nothing is pasted into the developer hub. (Chrome's API has no such
+// call: its listing and privacy answers are the dashboard's alone; see
+// STORES.md.) JWT with an API key from
 // https://addons.mozilla.org/developers/addon/api/key/:
 //   AMO_JWT_ISSUER, AMO_JWT_SECRET
 // The add-on's id is the manifest's (scripts/extension.js GECKO_ID).
@@ -387,6 +391,25 @@ export function listing(languages = readText()) {
     return { summary, description }
 }
 
+// The privacy policy, for the listing's own field, which takes text, not
+// Markdown: PRIVACY.md with its marks taken out.
+export function policyText(
+    markdown = fs.readFileSync(path.join(ROOT, 'PRIVACY.md'), 'utf8')
+) {
+    return markdown
+        .split('\n')
+        .filter((line) => line.trim() !== '---')
+        .map((line) =>
+            line
+                .replace(/^#+\s*/, '')
+                .replace(/\*\*(.+?)\*\*/g, '$1')
+                .replace(/`([^`]+)`/g, '$1')
+        )
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+}
+
 // What the reviewers read with each version: how to build it, and where
 // the vendored files come from (extension.md, in English).
 export function reviewerNotes(languages = readText()) {
@@ -405,11 +428,17 @@ export async function publishFirefox(
         base = AMO,
         log = console.log,
         pollEvery = POLL_EVERY,
-        languages
+        languages,
+        policy = policyText()
     } = {}
 ) {
     const auth = () => ({
         Authorization: `JWT ${amoToken(env.AMO_JWT_ISSUER, env.AMO_JWT_SECRET)}`
+    })
+    const json = (method, body) => ({
+        method,
+        headers: { ...auth(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
     })
     const addon = `${base}/api/v5/addons/addon/${encodeURIComponent(id)}`
     const exists = await fetch(`${addon}/`, { headers: auth() })
@@ -502,6 +531,23 @@ export async function publishFirefox(
         )
     }
     log(`[firefox] submitted version ${number} for review`)
+    // The listing in step with extension.md and PRIVACY.md (a new one was
+    // made with its words just now).
+    if (!isNew) {
+        const { summary, description } = listing(languages)
+        await answer(
+            await fetch(`${addon}/`, json('PATCH', { summary, description })),
+            'addons.mozilla.org listing'
+        )
+    }
+    await answer(
+        await fetch(
+            `${addon}/eula_policy/`,
+            json('PATCH', { privacy_policy: { 'en-US': policy } })
+        ),
+        'addons.mozilla.org privacy policy'
+    )
+    log('[firefox] listing and privacy policy brought up to date')
     return { isNew, uuid: upload.uuid }
 }
 
@@ -560,7 +606,8 @@ export async function publish(
             )
         if (store === 'firefox')
             log(
-                `  addons.mozilla.org: upload ${rel} as ${id}, listed, with ${path.relative(ROOT, sourceArchive)} for the reviewers`
+                `  addons.mozilla.org: upload ${rel} as ${id}, listed, with ${path.relative(ROOT, sourceArchive)} for the reviewers; ` +
+                    'then set the listing from extension.md and its privacy policy from PRIVACY.md'
             )
     }
     if (!yes && !(await ask('[publish] go ahead?'))) {

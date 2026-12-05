@@ -9,7 +9,12 @@
 //     the page there,
 //   - typing the start of the held line, the ghost goes on with the
 //     answering page's words, asked privately,
+//   - what was written in the first field steers this browser's own ghost
+//     in another, asked of no one,
 //   - nothing typed is kept in any storage the extension or the page has,
+//     but what was written in plain text areas, in the host's
+//     `written` (this browser's own guesses: library.js), never what was
+//     typed in the fields that get none,
 //   - nothing typed is sent in the clear: every HTTP request, WebSocket
 //     frame and WebRTC message the extension sent meanwhile is searched.
 // Chromium (or Chrome) is driven over the DevTools protocol, Firefox over
@@ -39,7 +44,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 // prettier-ignore
 const FIELDS = [
     ['control', '<textarea id="control"></textarea>',
-        'Dear Marguerite, thank you so much for the quokka marmalade. It was ',
+        'Dear Marguerite, thank you so much for the jar of marmalade you sent. The quokka ',
         'a plain text area'],
     ['password', '<input id="password" type="password">',
         'Wexford gooseberry lantern', 'a password field'],
@@ -75,16 +80,33 @@ const NEXT = 'urnt' // the held word's rest, after the typed b
 
 // The words searched for: each field's own, and what the ghost takes from
 // the answering page (once in the field, it is typed text like the rest).
+// Those of the plain text areas (guesses show there, with the caret at the
+// end) may be kept, in WRITTEN alone.
 // prettier-ignore
 const MARKERS = [
     'Marguerite', 'quokka', 'gooseberry', 'tamarillo', 'kumquat',
     'persimmon', 'rambutan', 'jabuticaba', 'feijoa', 'sapodilla',
     'mangosteen', 'cherimoya', 'soursop', 'Tregarthen', 'saffron'
 ]
+const WRITABLE = ['Marguerite', 'quokka', 'soursop', 'Tregarthen', 'saffron']
+const WRITTEN = 'written = ' // the host's localStorage entry, as DUMP shows it
+const isWritten = ([place, text]) =>
+    place === 'localStorage' && text.startsWith(WRITTEN)
+
+// Typed after the rest, in fields of its own: the first field's words, which
+// only what this browser kept of them can go on with. Past the longest tag
+// (64 characters), so the match counts as much as one can (memory.js
+// weight): a shorter one lends a rare word's every token less than half.
+const ECHO = {
+    text: 'Dear Marguerite, thank you so much for the jar of marmalade you sent. The q',
+    what: 'a plain text area, after the first'
+}
+const ECHO_NEXT = 'uokka'
 
 const FIELDS_PAGE = `<!doctype html><meta charset="utf-8"><title>Privacy check</title>
 <style>body{font:16px sans-serif;width:640px}textarea,input{display:block;width:600px;margin:8px 0}textarea{height:80px}</style>
-${FIELDS.map((f) => f.html).join('\n')}`
+${FIELDS.map((f) => f.html).join('\n')}
+${[1, 2, 3].map((i) => `<textarea id="echo-${i}"></textarea>`).join('')}`
 
 // A peer that answers private questions as every tab of the site does
 // (src/js/answering.js), from HELD alone, with the site's own modules.
@@ -148,22 +170,21 @@ const TAP = `((g = globalThis) => {
     if (g.__srcTap) return true
     const enc = new TextEncoder()
     const utf16 = (s) => new Uint8Array(Uint16Array.from(s, (c) => c.charCodeAt(0)).buffer)
+    // Bytes searched as text of one character a byte, so the search is
+    // the browser's own: a loop over every byte for every form took about
+    // 17 ms a message in Firefox, and with the radio's pieces going out
+    // the tap held the background's thread for seconds at a time.
+    const bytewise = new TextDecoder('latin1')
     const forms = ${JSON.stringify(MARKERS)}
         .flatMap((m) => [m, m.toLowerCase()])
         .flatMap((m) => [[m, enc.encode(m)], [m, utf16(m)]])
+        .map(([m, form]) => [m, bytewise.decode(form)])
     const tap = (g.__srcTap = { sent: {}, bytes: {}, hits: [] })
-    const has = (hay, needle) => {
-        outer: for (let i = 0; i + needle.length <= hay.length; i++) {
-            for (let j = 0; j < needle.length; j++)
-                if (hay[i + j] !== needle[j]) continue outer
-            return true
-        }
-        return false
-    }
     const look = (kind, bytes) => {
         tap.bytes[kind] = (tap.bytes[kind] || 0) + bytes.length
+        const text = bytewise.decode(bytes)
         for (const [m, form] of forms)
-            if (has(bytes, form)) tap.hits.push(kind + ': ' + m)
+            if (text.includes(form)) tap.hits.push(kind + ': ' + m)
     }
     const note = (kind, ...parts) => {
         tap.sent[kind] = (tap.sent[kind] || 0) + 1
@@ -726,6 +747,14 @@ export async function checkPrivacy(kind, dir) {
         const id = (field) => JSON.stringify(field.id)
         const value = (field) =>
             page.eval(`document.getElementById(${id(field)}).value`)
+        // A try that went astray is emptied before the focus leaves, so
+        // what it wrote is not kept as the visitor's own writing, to vote
+        // against the next try.
+        const astray = async (got, field, next) => {
+            if (got.kept.startsWith(next)) return got
+            await page.eval(`document.getElementById(${id(field)}).value = ''`)
+            return got
+        }
         const ghost = () =>
             page.eval(
                 `[...document.querySelectorAll('src-ghost')].some((h) => h.matches(':popover-open'))`
@@ -816,11 +845,14 @@ export async function checkPrivacy(kind, dir) {
         // deciding it, so the model may stray now and then: up to three
         // fields, for the held word.
         let got = null
-        for (let i = 1; i <= 3 && !got?.kept.startsWith(NEXT); i++)
-            got = await shows({ ...last, id: `${last.id}-${i}` }, 60000, {
-                pause: 90,
-                settle
-            })
+        for (let i = 1; i <= 3 && !got?.kept.startsWith(NEXT); i++) {
+            const field = { ...last, id: `${last.id}-${i}` }
+            got = await astray(
+                await shows(field, 60000, { pause: 90, settle }),
+                field,
+                NEXT
+            )
+        }
         keeps(got, last)
         if (ready) {
             const now = await status()
@@ -837,6 +869,24 @@ export async function checkPrivacy(kind, dir) {
                     'tests/privacy.test.js checks what a question carries'
             )
         }
+        // What was written in the first field, kept when it was left,
+        // answers this browser's own questions: its words come back.
+        let echoed = null
+        for (let i = 1; i <= 3 && !echoed?.kept.startsWith(ECHO_NEXT); i++) {
+            const field = { ...ECHO, id: `echo-${i}` }
+            echoed = await astray(
+                await shows(field, 20000, {
+                    settle: () => sleep(1000) // written on, past a letter
+                }),
+                field,
+                ECHO_NEXT
+            )
+        }
+        check(
+            echoed.kept.startsWith(ECHO_NEXT),
+            `what was written in ${FIELDS[0].what} steers this browser's own ghost ` +
+                `in ${ECHO.what} ("${echoed.kept}")`
+        )
         await sleep(3000) // for anything the typing set off
 
         const pairs = [
@@ -846,18 +896,27 @@ export async function checkPrivacy(kind, dir) {
                 text
             ])
         ]
-        const kept = hitsIn(pairs)
+        const written = hitsIn(pairs.filter(isWritten))
+        const kept = [
+            ...hitsIn(pairs.filter((pair) => !isWritten(pair))),
+            ...written.filter((hit) => !WRITABLE.some((m) => hit.endsWith(m)))
+        ]
         const places = {}
         for (const [place] of pairs)
             places[placeOf(place)] = (places[placeOf(place)] || 0) + 1
         check(
             !kept.length,
-            `nothing typed is kept: searched ${pairs.length} entries (` +
+            `nothing typed is kept but what was written where guesses show, ` +
+                `for this browser's own: searched ${pairs.length} entries (` +
                 Object.entries(places)
                     .map(([place, n]) => `${place} ${n}`)
                     .join(', ') +
                 ')' +
                 (kept.length ? `; found ${kept.join('; ')}` : '')
+        )
+        check(
+            written.some((hit) => hit.endsWith('quokka')),
+            `what was written in ${FIELDS[0].what} is kept for this browser's own guesses`
         )
 
         const { taps, network } = await browser.wire()

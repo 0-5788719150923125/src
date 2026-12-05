@@ -436,6 +436,17 @@ test('Firefox: a new version of a listed add-on, validated, with its source', as
         'POST /api/v5/addons/addon/test%40src/versions/': {
             id: 7,
             version: '1.0.0'
+        },
+        'PATCH /api/v5/addons/addon/test%40src/': (init) => {
+            const body = JSON.parse(init.body)
+            assert.ok(body.summary['en-US'] && body.description['en-US'])
+            return { guid: 'test@src' }
+        },
+        'PATCH /api/v5/addons/addon/test%40src/eula_policy/': (init) => {
+            const policy = JSON.parse(init.body).privacy_policy['en-US']
+            assert.match(policy, /^Privacy policy\n/)
+            assert.doesNotMatch(policy, /^#|\*\*|^---$/m)
+            return {}
         }
     })
     assert.equal(
@@ -464,6 +475,14 @@ test('Firefox: a new version of a listed add-on, validated, with its source', as
     assert.equal(version.get('upload'), 'u1')
     assert.equal(version.get('source').name, 'src-source-1.0.0.zip')
     assert.match(version.get('approval_notes'), /node main\.js --extension/)
+    // Then the listing and its policy, after the version.
+    assert.deepEqual(
+        calls.slice(-2).map((c) => `${c.method} ${c.pathname}`),
+        [
+            'PATCH /api/v5/addons/addon/test%40src/',
+            'PATCH /api/v5/addons/addon/test%40src/eula_policy/'
+        ]
+    )
 })
 
 test('Firefox: the first time, the listing is made, then the source is attached', async () => {
@@ -488,7 +507,8 @@ test('Firefox: the first time, the listing is made, then the source is attached'
             assert.ok(body.summary['en-US'])
             return { guid: 'test@src', current_version: null }
         },
-        'PATCH /api/v5/addons/addon/test%40src/versions/1.0.0/': { id: 8 }
+        'PATCH /api/v5/addons/addon/test%40src/versions/1.0.0/': { id: 8 },
+        'PATCH /api/v5/addons/addon/test%40src/eula_policy/': {}
     })
     assert.equal(
         await publish('firefox', {
@@ -500,7 +520,20 @@ test('Firefox: the first time, the listing is made, then the source is attached'
         }),
         true
     )
-    assert.equal(calls.at(-1).body.get('source').name, 'src-source-1.0.0.zip')
+    const source = calls.find((c) => c.pathname.endsWith('/versions/1.0.0/'))
+    assert.equal(source.body.get('source').name, 'src-source-1.0.0.zip')
+    // A new listing has its words already: only the policy follows.
+    assert.equal(
+        calls.at(-1).pathname,
+        '/api/v5/addons/addon/test%40src/eula_policy/'
+    )
+    assert.ok(
+        !calls.some(
+            (c) =>
+                c.method === 'PATCH' &&
+                c.pathname === '/api/v5/addons/addon/test%40src/'
+        )
+    )
 })
 
 test('Firefox: an upload that does not validate stops there', async () => {

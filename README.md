@@ -44,7 +44,7 @@ It draws no guesses in password, payment, address or other personal-detail field
 
 <summary>privacy and security</summary>
 
-- **Typing in other sites' fields** (the extension) stays on your device: the model runs there. The swarm's memory is asked only by private information retrieval, an encrypted query its peers cannot read. Nothing typed there is stored, added to any memory, or sent in the clear, and password and personal-detail fields get no guesses at all.
+- **Typing in other sites' fields** (the extension) stays on your device: the model runs there. The swarm's memory is asked only by private information retrieval, an encrypted query its peers cannot read. What you write there is kept on your device, so your own ghost learns how you write; it is never offered to other peers or sent in the clear, nothing is kept from private windows, and password and personal-detail fields get no guesses and keep nothing.
 - **The terminal is a public chat.** Messages go to everyone in it, signed and encrypted in transit. Its ghost text asks the swarm's memory the same private way as the extension, so the line you are typing leaves the device only when you send it.
 - **Peers see your network address**, as in any peer-to-peer app, and the public trackers see which chats and stations you join.
 

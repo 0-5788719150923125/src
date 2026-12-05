@@ -92,6 +92,22 @@ Also not done:
 
 ---
 
+## In the Editor
+
+*Noted 2026-12-05, not planned: the user asked whether the same ghost could live in VS Code, and chose not to add it now.*
+
+A programmer spends the day in an editor, not a browser, so the same peer could live there too. An attempt from years ago (`../fvn`, an extension on GUN) shows how hard that can get. This one could stay small, because VS Code already does the hardest part itself.
+
+- **The ghost is built in.** VS Code draws inline suggestions for any extension that offers them (`registerInlineCompletionItemProvider`, the API Copilot uses): faded text after the cursor, Tab to keep it, a word at a time with Ctrl+Right. None of `page.js` would be needed: no drawing, no fields to judge, no editors to outwit. An extension offers text and VS Code does the rest.
+- **The model in a Node worker.** The writer worker, run in a `worker_thread` with ONNX Runtime's WebAssembly build, is one package for every platform, with no native modules. Whether `writer.worker.js` runs under Node with a small shim is unchecked. The weights would be cached in the extension's global storage.
+- **Your own writing.** What you write, code and comments alike, would feed the at-home table, as page fields do in the browser.
+- **The terminal second.** The terminal would be the site's page in a side panel (a webview), as the browser extension's popup is: chat, radio and the swarm, since a webview is a browser with WebRTC. VS Code runs a webview only once it has been opened, so until then the ghost would ask only its own table. The swarm from Node instead needs the native WebRTC package the library servers use, and so a package for each platform.
+- **Honest limits.** SmolLM2 was not trained to fill in the middle of code, so it would serve comments, Markdown and commit messages far better than code itself, and stay well behind Copilot there. The libraries' repositories, asked privately, would help code most.
+
+A first step, if it ever comes: the ghost alone, the model in a worker, nothing of the swarm. A few hundred lines, by guess.
+
+---
+
 ## The Numbers
 
 - The model, SmolLM2-135M-Instruct: 137 MB, downloaded once. On a fresh browser profile, the first ghost showed 16 seconds after typing began. The terminal's ghost uses the background's model: ready in 0.13 s when warm, 2.9 s cold.

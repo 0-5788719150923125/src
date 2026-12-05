@@ -17,7 +17,9 @@
 // would be drawn over it).
 //
 // What is typed goes to the extension's own model (host.js), which asks
-// the swarm's memory about it only as an encrypted question. The
+// the swarm's memory about it only as an encrypted question. What the
+// visitor writes is kept in this browser for its own guesses (see writing,
+// below), never offered to the swarm. The
 // guess is drawn in a closed shadow root on top of the page, so the page's
 // styles cannot reach it and its scripts cannot read it; it takes no
 // clicks. Accepted words go in with execCommand('insertText'), which the
@@ -332,6 +334,57 @@ import { ahead, goOn } from '../src/js/predict.js'
     const starts = new WeakMap() // field -> where in its text the model starts reading
 
     const wanted = (text) => /\S/.test(text)
+
+    // ------------------------------------------------------------ writing
+
+    // What the visitor writes in a field that gets guesses is kept by the
+    // host for this browser's own guesses alone (host.js, library.js
+    // `write`; never offered to the swarm): only the part they wrote, what
+    // changed from the field as it was when it first took the focus, in
+    // whole words. Sent as Enter is pressed, as the field is left or a press
+    // lands outside it, and as the page hides; typing into an emptied field
+    // (a message sent) starts a new piece. Never in a private window.
+    const KEEPS = !api.extension?.inIncognitoContext
+    const origins = new WeakMap() // field -> its text when it first took the focus
+    const given = new WeakMap() // field -> what of it was last sent
+    const typedIn = new WeakSet()
+
+    const wholeText = ({ el, kind }) =>
+        kind === 'editable' ? textOf(el) : el.value
+    const isEmpty = ({ el, kind }) =>
+        !wanted(kind === 'editable' ? el.textContent : el.value)
+
+    // The part of `now` that differs from `was`, widened to the whole of a
+    // word it cuts.
+    const inWord = (text, at) =>
+        /\S/.test(text[at - 1] ?? ' ') && /\S/.test(text[at] ?? ' ')
+    function changedPart(was, now) {
+        let from = 0
+        while (from < was.length && was[from] === now[from]) from++
+        let end = now.length
+        for (let i = was.length; i > from && end > from; i--, end--)
+            if (was[i - 1] !== now[end - 1]) break
+        while (from > 0 && inWord(now, from)) from--
+        while (end < now.length && inWord(now, end)) end++
+        return now.slice(from, end).trim()
+    }
+
+    function keepWriting() {
+        if (!KEEPS || !field || !typedIn.has(field.el)) return
+        const text = changedPart(origins.get(field.el) ?? '', wholeText(field))
+        const was = given.get(field.el) ?? ''
+        if (text === was || !wanted(text)) return
+        if (send({ wrote: { text, was } })) given.set(field.el, text)
+    }
+
+    // Typing in the field: into an emptied one, a new piece.
+    function begin() {
+        if (isEmpty(field)) {
+            origins.set(field.el, '')
+            given.delete(field.el)
+        }
+        typedIn.add(field.el)
+    }
 
     // What the guess still shows after the text before the caret, or null.
     function shown(state = field && caretIn(field)) {
@@ -817,6 +870,7 @@ import { ahead, goOn } from '../src/js/predict.js'
     let pressed = null // the control a press took a line break out from under
 
     function onPress(event) {
+        if (field && !field.el.contains(event.target)) keepWriting()
         if (!broken || broken.contains(event.target)) return
         const control = event.target.closest?.(
             'button, a[href], [role="button"], input[type="submit"]'
@@ -1004,6 +1058,7 @@ import { ahead, goOn } from '../src/js/predict.js'
 
     function onKeyDown(event) {
         if (event.isComposing || !field || !event.isTrusted) return
+        if (event.key === 'Enter') keepWriting()
         const plain = !event.ctrlKey && !event.altKey && !event.metaKey
         if (event.key !== 'Tab' || event.shiftKey || !plain) run = 0
         if (event.key === 'Tab' && !event.shiftKey && plain) {
@@ -1051,6 +1106,7 @@ import { ahead, goOn } from '../src/js/predict.js'
         const found = fieldOf(focused())
         if (found?.el === field?.el) return
         keepSteps()
+        keepWriting()
         watcher.disconnect()
         if (found)
             watcher.observe(found.el, {
@@ -1065,6 +1121,8 @@ import { ahead, goOn } from '../src/js/predict.js'
         broken = tried = null
         typed = false
         field = found
+        if (field && !origins.has(field.el))
+            origins.set(field.el, wholeText(field))
         last = started = null
         if (field) wake()
         draw()
@@ -1086,6 +1144,7 @@ import { ahead, goOn } from '../src/js/predict.js'
             type,
             () => {
                 if (!field || writing) return
+                begin()
                 typed = true
                 changed()
             },
@@ -1094,6 +1153,10 @@ import { ahead, goOn } from '../src/js/predict.js'
     addEventListener('pointerdown', onPress, true)
     addEventListener('pointerup', onRelease, true)
     addEventListener('blur', release)
+    addEventListener('pagehide', keepWriting)
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) keepWriting()
+    })
     document.addEventListener('selectionchange', () => {
         note('caret')
         if (field) changed()

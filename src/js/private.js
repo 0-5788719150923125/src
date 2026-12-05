@@ -99,7 +99,9 @@ const MAX_HINT = 64 << 20 // bytes an asker takes for one hint, at most
 const PEERS = 4 // peers an asker holds hints from, at most
 const UNPINNED = 0.5 // what an unpinned peer's answer counts for, when there are pinned keys
 const RISKY = /\d|https?:|www\.|@|\.(com|org|net|io)\b/i
-const OWN = Symbol('own') // this browser's own record, among the peers'
+// This browser's own records, among the peers': its table's, then what it
+// wrote (createAnswerer `wrote`).
+const OWN = [Symbol('own'), Symbol('written')]
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -376,9 +378,20 @@ export function createAnswerer({
         return offer ? first(shelves.records()) : { version: 0, changes: 0 }
     }
 
-    // The record a question picks, read here, in the clear: this browser's
-    // own questions, which go nowhere. Null with no shelves.
-    const own = (hash) => shelves?.record(hash % count, false) ?? null
+    // What this browser wrote itself (library.js `written`, piece -> its
+    // lines): shelves of their own, read by `own` alone, never part of the
+    // table offered to anyone.
+    let mine = null
+    function wrote(pieces, weigh) {
+        mine ??= createShelves(count)
+        mine.sync(pieces, weigh)
+    }
+
+    // The records a question picks, read here, in the clear: this browser's
+    // own questions, which go nowhere. Its table's, then what it wrote, as
+    // far as it has them.
+    const own = (hash) =>
+        [shelves, mine].map((kept) => kept?.record(hash % count, false) ?? null)
 
     // A query whose parts have all come, as words; null until then. A wire
     // has a few queries arriving at most, and each the right size.
@@ -479,6 +492,7 @@ export function createAnswerer({
         handle,
         load: inTurn(load),
         sync: inTurn(sync),
+        wrote,
         own,
         stats,
         get version() {
@@ -499,8 +513,9 @@ export function createAnswerer({
 // update(memory, done): memory.js's merge of the peers' answers, or null.
 // With `pinned` (public keys), only peers that prove one are heard;
 // `cautious` keeps risky continuations only where two peers agree. `own`
-// (hash -> a record, or a promise of one) is this browser's own table,
-// read in the clear, which votes like a pinned peer.
+// (hash -> a record or records, or a promise of them) is this browser's own
+// table, and what it wrote, read in the clear; each votes like a pinned
+// peer.
 //
 // Each peer's records are read by the layout its offer states (contexts.js
 // readable); an offer this asker cannot follow, of another shape or an
@@ -703,7 +718,7 @@ export function createAsker({
     // memory as a whole counts fully (w 1), pinned peers there or not.
     function memoryOf(entry, asked, wary = cautious) {
         const answers = [...entry.records].map(([wire, record]) => {
-            if (wire === OWN) return { ...match(record, asked), w: 1 }
+            if (OWN.includes(wire)) return { ...match(record, asked), w: 1 }
             const peer = entry.layouts.get(wire)
             return {
                 ...match(record, asked, peer.layout),
@@ -772,10 +787,15 @@ export function createAsker({
             entry.own = Promise.resolve()
                 .then(() => own(asked.hash))
                 .then(
-                    (record) => {
-                        if (!record) return
-                        entry.records.set(OWN, record)
-                        if (!entry.done) report(entry, false)
+                    (records) => {
+                        // One record, or a record for each of OWN.
+                        const list = [records ?? null].flat()
+                        list.forEach(
+                            (record, i) =>
+                                record && entry.records.set(OWN[i], record)
+                        )
+                        if (list.some(Boolean) && !entry.done)
+                            report(entry, false)
                     },
                     (err) => console.warn('private: own:', err.message || err)
                 )
