@@ -1,4 +1,4 @@
-// The model behind PEN@ROOT: an ONNX build of SmolLM2-135M-Instruct, or of
+// The model behind PEN@ROOT: an ONNX build of SmolLM2-135M, or of
 // the model chosen with /model (writer.js MODELS), run by transformers.js
 // on the CPU, with WebAssembly. Never WebGPU, on purpose:
 // most visitors don't have it, the site has no business taking theirs, and
@@ -43,8 +43,7 @@ if (RUNTIME) {
     env.useWasmCache = false
 }
 
-let repo = '' // the model to load, on Hugging Face, and its name (writer.js MODELS)
-let name = ''
+let chosen = {} // the model to load: { name, repo, file } (writer.js MODELS)
 // Tokens of conversation the model reads: once they pass MOST, the start
 // jumps ahead until LEAST remain. Between jumps the start stays put, and
 // with it everything cached.
@@ -121,7 +120,7 @@ function report(fields) {
     const status = JSON.stringify(fields)
     if (status === reported) return
     reported = status
-    postMessage({ status: { model: name, device: DEVICE, ...fields } })
+    postMessage({ status: { model: chosen.name, device: DEVICE, ...fields } })
 }
 
 function usage() {
@@ -167,10 +166,11 @@ async function load(text) {
     // One thread when asked: writer.js asks after a start that hung (ONNX
     // Runtime's threads sometimes never come up in Firefox).
     if (text.threads) env.backends.onnx.wasm.numThreads = text.threads
-    tokenizer = await AutoTokenizer.from_pretrained(repo, {
+    tokenizer = await AutoTokenizer.from_pretrained(chosen.repo, {
         progress_callback
     })
-    model = await AutoModelForCausalLM.from_pretrained(repo, {
+    model = await AutoModelForCausalLM.from_pretrained(chosen.repo, {
+        ...(chosen.file && { model_file_name: chosen.file }),
         device: DEVICE,
         // 8-bit weights: the fastest on the CPU (measured 2026-11-21: 4-bit
         // reads a prompt 1.1-1.3x slower and writes 2.5-3x slower; full
@@ -441,10 +441,10 @@ async function guess(
 onmessage = ({ data }) => {
     if (data.command === 'load') {
         lines = data.lines ?? []
-        ;({ repo, name } = data.model)
+        chosen = data.model
         load(data.text).catch((err) => {
             console.error(err)
-            postMessage({ status: { model: name, error: 'failed' } })
+            postMessage({ status: { model: chosen.name, error: 'failed' } })
         })
     } else if (data.command === 'remember') {
         // Lines before the start are never read again.

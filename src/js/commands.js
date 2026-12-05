@@ -2,7 +2,8 @@
 //
 //   run       called with the command's arguments
 //   options   what its argument may be, best first: as the command is
-//             typed, the ghost suggests the first that fits (complete)
+//             typed, the ghost suggests the first that fits (complete),
+//             and up and down step through them (cycle)
 
 import { about } from './about.js'
 import * as chat from './chat.js'
@@ -36,6 +37,27 @@ export function complete(line) {
                 option.toLowerCase().startsWith(typed.toLowerCase())
         )
     return option ? (space ? '' : ' ') + option.slice(typed.length) : ''
+}
+
+// The command line with the argument stepped `step` options along (up -1,
+// down 1, around at the ends), for terminal.js; null when the line is no
+// command with options. From an argument that is no option, down takes the
+// first that fits what was typed (the ghost's suggestion), up the last.
+export function cycle(line, step) {
+    const [, name, typed] = /^\s*(\/\S+)(?:\s(\S*))?$/.exec(line) ?? []
+    const options = find(name?.toLowerCase())?.options?.()
+    if (!options?.length) return null
+    const lower = (typed ?? '').toLowerCase()
+    const at = options.findIndex((option) => option.toLowerCase() === lower)
+    const fits = options.filter((option) =>
+        option.toLowerCase().startsWith(lower)
+    )
+    const option =
+        at >= 0
+            ? options.at((at + step) % options.length)
+            : ((step > 0 ? fits[0] : fits.at(-1)) ??
+              options.at(step > 0 ? 0 : -1))
+    return `${name} ${option}`
 }
 
 function help() {

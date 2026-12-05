@@ -2,7 +2,7 @@
 // the site's writer worker (src/js/writer.worker.js), run here once for the
 // whole browser, so each page's ghost text (page.js) only draws and asks,
 // and the terminal's ghost is ready when the popup opens. A model per tab
-// would be unusable (137 MB and up to 4 threads each).
+// would be unusable (138 MB or more, and up to 4 threads each).
 //
 // In Chrome this page is an offscreen document, which background.js opens
 // the first time something asks, since Chrome's service worker can run no

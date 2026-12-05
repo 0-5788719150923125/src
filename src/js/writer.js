@@ -9,16 +9,50 @@ import * as recall from './recall.js'
 import { state } from './state.js'
 import { html, t } from './text.js'
 
-// The models PEN@ROOT can write with (/model), smallest first: ONNX builds
-// that transformers.js runs in the browser, all of one family, so they
-// share a tokenizer and read the preamble alike. The first is the default.
-// `size`: the download, at 8 bits (writer.worker.js). SmolLM2-1.7B-Instruct
-// is left out: at 8 bits it took over 5 GB to load in Chromium (measured
-// 2026-11-26), past the 4 GB WebAssembly can address.
+// The models PEN@ROOT can write with (/model): ONNX builds on Hugging Face
+// that transformers.js runs in the browser, all base models, not tuned to
+// chat as an assistant, since PEN only ever goes on with a line. The first
+// is the default; the rest are for trying, newest first. `size`: the
+// download, at 8 bits (writer.worker.js); `file`: the ONNX file's name
+// where it is not transformers.js's own default (older exports, whose
+// default at 8 bits is twice the size). Left out: SmolLM2-1.7B, past the
+// 4 GB WebAssembly can address (over 5 GB loading in Chromium, measured
+// 2026-11-26), and Llama, whose weights are gated.
 export const MODELS = [
-    { repo: 'HuggingFaceTB/SmolLM2-135M-Instruct', size: '137 MB' },
-    { repo: 'HuggingFaceTB/SmolLM2-360M-Instruct', size: '365 MB' }
-].map((model) => ({ ...model, name: model.repo.split('/')[1] }))
+    {
+        name: 'SmolLM2-135M',
+        repo: 'onnx-community/SmolLM2-135M-ONNX',
+        size: '138 MB'
+    },
+    {
+        name: 'SmolLM2-360M',
+        repo: 'onnx-community/SmolLM2-360M-ONNX',
+        size: '363 MB'
+    },
+    {
+        name: 'Gemma-3-270M',
+        repo: 'onnx-community/gemma-3-270m-ONNX',
+        size: '438 MB'
+    },
+    {
+        name: 'Qwen2.5-0.5B',
+        repo: 'onnx-community/Qwen2.5-0.5B',
+        size: '512 MB'
+    },
+    { name: 'Pythia-160M', repo: 'Xenova/pythia-160m', size: '164 MB' },
+    {
+        name: 'GPT-Neo-125M',
+        repo: 'Xenova/gpt-neo-125M',
+        size: '143 MB',
+        file: 'decoder_model_merged'
+    },
+    {
+        name: 'GPT-2',
+        repo: 'Xenova/gpt2',
+        size: '128 MB',
+        file: 'decoder_model_merged'
+    }
+]
 
 // The model chosen in this browser, kept in localStorage (which the
 // browser extension's background shares with its terminal: host.js). A new

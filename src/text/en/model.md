@@ -9,7 +9,7 @@ PEN@ROOT writes with %model%.
 
 <!-- %models% is a comma-separated list of names, each with its download. -->
 
-Models: %models%. Switch: */model \<name\>* (as you type it, the ghost suggests a name, and Tab keeps it).
+Models: %models%. Switch: */model \<name\>* (as you type it, the ghost suggests a name, Tab keeps it, and up and down step through them).
 
 # unknown
 

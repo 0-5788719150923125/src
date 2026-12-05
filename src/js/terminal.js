@@ -2,7 +2,7 @@
 // ticker that prints the state after PEN@ROOT.
 
 import { connect, send } from './chat.js'
-import { find } from './commands.js'
+import { cycle, find } from './commands.js'
 import * as ghost from './ghost.js'
 import { you } from './identity.js'
 import { SPEAKERS, banner, handle, print, say, showPrompt } from './print.js'
@@ -36,7 +36,9 @@ async function submit(line) {
 // ------------------------------------------------------------ the line
 
 // Up and down walk back through what was typed. An edited line keeps its
-// edit; the line being typed waits at the end.
+// edit; the line being typed waits at the end. On a command with options
+// (/model), they step through its options instead (cycle), unless the line
+// is one just walked to.
 const history = []
 let position = 0
 let draft = ''
@@ -60,7 +62,12 @@ function onKey(event) {
     if (event.isComposing) return
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault()
-        walk(event.key === 'ArrowUp' ? -1 : 1)
+        const step = event.key === 'ArrowUp' ? -1 : 1
+        // A line just walked to, unchanged, walks on.
+        const walked = history[position] === input.value
+        const option = !walked && cycle(input.value, step)
+        if (option) input.value = option
+        else walk(step)
     } else if (event.key === 'Enter') {
         event.preventDefault()
         const line = input.value.replace(/[“”]/g, '"')
