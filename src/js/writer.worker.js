@@ -18,6 +18,7 @@
 import {
     AutoModelForCausalLM,
     AutoTokenizer,
+    ModelRegistry,
     Tensor,
     env
 } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js'
@@ -112,6 +113,13 @@ const conversation = (first) =>
 // is most of it.
 const WINDOW = 5000
 const DEVICE = 'wasm'
+// 8-bit weights: the fastest on the CPU (measured 2026-11-21: 4-bit reads a
+// prompt 1.1-1.3x slower and writes 2.5-3x slower; full precision reads 1.6x
+// slower), and a smaller download than 4-bit (137 MB against 182 MB). Its
+// activations are quantized per run, so text read in chunks scores a hair
+// differently than text read at once; full precision matches token for
+// token.
+const DTYPE = 'q8'
 let weights = 0 // bytes of the model's files
 let busy = [] // [start, ms] of each run of the model
 let reported = null
@@ -144,18 +152,32 @@ async function load(text) {
     // Downloads report every chunk; the page hears only when the
     // percentage moves.
     const status = (done) => report({ download: done })
+    // The weights: the ONNX graph, and for most newer builds its data in a
+    // file (or files) of its own, fetched after it. The percentage counts
+    // them alone, once each has said how big it is, and they are here only
+    // when all are: counted from the graph alone, the download ran to 99%
+    // on its megabyte and fell back to 0%, and the page took a long fetch
+    // of the data for a runtime that never started and began again on one
+    // thread (writer.js START_LIMIT).
+    const options = {
+        dtype: DTYPE,
+        ...(chosen.file && { model_file_name: chosen.file })
+    }
+    const parts = (
+        await ModelRegistry.get_model_files(chosen.repo, options)
+    ).filter((file) => file.includes('.onnx'))
     const files = {}
+    const done = new Set()
     const bytes = (key) =>
-        Object.values(files).reduce((sum, f) => sum + f[key], 0)
+        parts.reduce((sum, f) => sum + (files[f]?.[key] ?? 0), 0)
     const progress_callback = (p) => {
-        // The weights are here; what remains is starting the runtime.
-        if (p.status === 'done' && p.file.endsWith('.onnx'))
+        if (!parts.includes(p.file)) return
+        if (p.status === 'done' && done.add(p.file).size === parts.length)
+            // The weights are here; what remains is starting the runtime.
             postMessage({ starting: true })
         if (p.status !== 'progress' || !p.total) return
         files[p.file] = p
-        // The small files finish first; until the weights have said how big
-        // they are, a percentage would only count those.
-        if (!Object.keys(files).some((file) => file.endsWith('.onnx'))) return
+        if (!parts.every((file) => files[file])) return
         // Only a ready model is 100%.
         status(
             `${Math.min(99, Math.floor((100 * bytes('loaded')) / bytes('total')))}%`
@@ -170,15 +192,8 @@ async function load(text) {
         progress_callback
     })
     model = await AutoModelForCausalLM.from_pretrained(chosen.repo, {
-        ...(chosen.file && { model_file_name: chosen.file }),
+        ...options,
         device: DEVICE,
-        // 8-bit weights: the fastest on the CPU (measured 2026-11-21: 4-bit
-        // reads a prompt 1.1-1.3x slower and writes 2.5-3x slower; full
-        // precision reads 1.6x slower), and a smaller download than 4-bit
-        // (137 MB against 182 MB). Its activations are quantized per run,
-        // so text read in chunks scores a hair differently than text read
-        // at once; full precision matches token for token.
-        dtype: 'q8',
         progress_callback
     })
     vocab = Array.from({ length: model.config.vocab_size }, (_, id) =>

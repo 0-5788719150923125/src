@@ -3,7 +3,7 @@
 //   run       called with the command's arguments
 //   options   what its argument may be, best first: as the command is
 //             typed, the ghost suggests the first that fits (complete),
-//             and up and down step through them (cycle)
+//             up and down step through them, and Tab keeps one
 
 import { about } from './about.js'
 import * as chat from './chat.js'
@@ -24,40 +24,20 @@ export const COMMANDS = [
 
 export const find = (name) => COMMANDS.find((command) => command.name === name)
 
-// What the ghost suggests for a command line (ghost.js): the rest of the
-// first option that starts with the argument typed so far, in any case,
-// with the space before it while that is still to come; '' when none fits.
-export function complete(line) {
+// What the ghost suggests for a command line (ghost.js): the rest of an
+// option that starts with the argument typed so far, in any case, with the
+// space before it while that is still to come. The first that fits, or the
+// `n`th along, around at the ends (up and down step through them); '' when
+// none fits.
+export function complete(line, n = 0) {
     const [, name, space, typed] = /^\s*(\/\S+)(\s?)(\S*)$/.exec(line) ?? []
-    const option = find(name?.toLowerCase())
-        ?.options?.()
-        .find(
-            (option) =>
-                option.length > typed.length &&
-                option.toLowerCase().startsWith(typed.toLowerCase())
-        )
-    return option ? (space ? '' : ' ') + option.slice(typed.length) : ''
-}
-
-// The command line with the argument stepped `step` options along (up -1,
-// down 1, around at the ends), for terminal.js; null when the line is no
-// command with options. From an argument that is no option, down takes the
-// first that fits what was typed (the ghost's suggestion), up the last.
-export function cycle(line, step) {
-    const [, name, typed] = /^\s*(\/\S+)(?:\s(\S*))?$/.exec(line) ?? []
-    const options = find(name?.toLowerCase())?.options?.()
-    if (!options?.length) return null
-    const lower = (typed ?? '').toLowerCase()
-    const at = options.findIndex((option) => option.toLowerCase() === lower)
-    const fits = options.filter((option) =>
-        option.toLowerCase().startsWith(lower)
+    const fits = (find(name?.toLowerCase())?.options?.() ?? []).filter(
+        (option) =>
+            option.length > typed.length &&
+            option.toLowerCase().startsWith(typed.toLowerCase())
     )
-    const option =
-        at >= 0
-            ? options.at((at + step) % options.length)
-            : ((step > 0 ? fits[0] : fits.at(-1)) ??
-              options.at(step > 0 ? 0 : -1))
-    return `${name} ${option}`
+    if (!fits.length) return ''
+    return (space ? '' : ' ') + fits.at(n % fits.length).slice(typed.length)
 }
 
 function help() {

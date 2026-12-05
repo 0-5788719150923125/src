@@ -28,6 +28,7 @@ const typed = document.getElementById('typed')
 
 let current = null // { id, base, written, from, done }: the line it guessed from, and the guess so far (id 0: a command's suggestion)
 let line = '' // the line as last seen
+let choice = 0 // which of a command's options the ghost suggests (cycle)
 let timer = null
 let watchdog = null
 let retries = 0 // for the line as it stands
@@ -45,7 +46,7 @@ const shown = () => (current ? ahead(current, input.value) : null)
 function ask(on = null) {
     const base = on?.base ?? input.value
     if (isCommand(base)) {
-        const rest = complete(base)
+        const rest = complete(base, choice)
         if (rest) current = { id: 0, base, written: rest, done: true }
         return draw()
     }
@@ -91,7 +92,10 @@ function drop() {
 // Called whenever the line may have changed.
 function changed(again = false) {
     if (input.value === line && !again) return draw()
-    if (input.value !== line) retries = 0
+    if (input.value !== line) {
+        retries = 0
+        choice = 0
+    }
     line = input.value
     // A word starts, or typing goes on in another: what the swarm holds
     // for it is fetched while it is typed (writer.prefetch), so the guesses
@@ -316,6 +320,17 @@ function onKey(event) {
         drop()
         draw()
     }
+}
+
+// Up and down on a command with options (terminal.js): the ghost suggests
+// the next or the last of them, and the line stays as typed; Tab keeps it.
+// False when the line has none to step through.
+export function cycle(step) {
+    if (!isCommand(input.value) || !complete(input.value)) return false
+    choice += step
+    drop()
+    ask()
+    return true
 }
 
 export function attach() {

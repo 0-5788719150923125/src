@@ -19,7 +19,7 @@ Type `/help` in the terminal.
 - `/about` - what this is, with links to the code and to the original site's archive.
 - `/radio` - on, or off. A station seeded as a torrent, with a mirror behind it, on one schedule for everyone: whoever tunes in hears the same song at the same moment. Songs you hear stay in your browser and are shared with other listeners. Rights holders who want a song removed can write to ryan@src.eco.
 - `/chat <name>` - join another chat.
-- `/model <name>` - which language model writes ahead of you: SmolLM2-135M (the default, 138 MB), or one to try: SmolLM2-360M, Gemma-3-270M, Qwen2.5-0.5B, Pythia-160M, GPT-Neo-125M or GPT-2. All are base models, made to go on with text rather than to chat. As you type the command, the ghost suggests a name, Tab keeps it, and up and down step through them.
+- `/model <name>` - which language model writes ahead of you: SmolLM2-135M (the default, 138 MB), or one to try: SmolLM2-360M, Gemma-3-270M, Qwen2.5-0.5B, Pythia-160M, GPT-Neo-125M or GPT-2. All are base models, made to go on with text rather than to chat. As you type the command, the ghost suggests a name, up and down step through them, and Tab keeps one.
 
 The page puts you in a chat as soon as it opens (the one in the address, `?chat=name`, or `trade`). Chats live between browsers, found through WebTorrent trackers, and every message is signed with a key your browser makes and keeps for you.
 
